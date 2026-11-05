@@ -1,0 +1,33 @@
+from typing import Optional
+from beacon.connections.beaconCLI.__init__ import client
+import subprocess
+from beacon.logs.logs import log_with_args
+from beacon.conf.conf_override import config
+from beacon.exceptions.exceptions import DatabaseIsDown
+
+@log_with_args(config.level)
+def get_variants(self, entry_id: Optional[str], dataset: str):
+    stdin, stdout, stderr = client.exec_command('cd /CLItest && python3 main.py -rg 37 -c 1 -p 1 --range 1000000000 --public')
+    try:
+        bash = stdout.read()
+    except subprocess.CalledProcessError as e:
+        output = e.output
+        raise DatabaseIsDown(output)
+    bash_list = bash.split(b'\n')
+
+    for item in bash_list:
+        item = item.decode("utf-8") 
+        item = item.replace('[', '')
+        item = item.replace(']', '')
+        item = item.replace('(', '')
+        item = item.replace(')', '')
+        item = item.replace(' ', '')
+        item = item.replace("'", '')
+        item = item.replace('"', '')
+        item_list = item.split(',')
+        count = int(item_list[1])
+        dataset_count=count
+        break
+    docs={}
+
+    return count, dataset_count, docs, dataset

@@ -1,0 +1,11 @@
+CINECA_synthetic_cohort_EUROPE_UK1:
+  isTest: false
+test:
+  isSynthetic: true
+  isTest: true
+test2:
+  isSynthetic: true
+  isTest: true
+DemoDatasetBreast:
+  isSynthetic: true
+  isTest: true

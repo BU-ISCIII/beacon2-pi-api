@@ -1,0 +1,21 @@
+__pycache__
+logs/logs.log
+*.env
+logs.log
+beacon/connections/mongo/data/datasets
+beacon/connections/mongo/data/rarediseases
+beacon/connections/mongo/data/rd-connect
+*.vcf.gz
+beacon/connections/mongo/data/db/*
+!beacon/connections/mongo/data/db/dir.txt
+*.sqlite3
+*.json.gz
+adminui/adminclient/migrations/*
+adminui/node_modules
+*.vcf.bgz
+beacon/conf/conf.py
+# Local certificates and persistent container data
+certs/
+beacon/connections/mongo/data/db/
+beacon/connections/mongo/data/configdb/
+postgres/data/

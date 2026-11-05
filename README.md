@@ -1,93 +1,784 @@
-# beacon
+# Beacon v2 Production Implementation
 
+Welcome to Beacon v2 Production Implementation (B2PI). This is an application that makes an instance of Beacon v2 be production ready.
 
+## Documentation
 
-## Getting started
+Please, go to [CRG Beacon docs website](https://b2ri-documentation-demo.ega-archive.org/) to know how to use Beacon v2 Production Implementation.
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Upgrading mongoDB (New release v2.2)
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+As mongoDB version 5 is [end of life](https://github.com/EGA-archive/beacon2-pi-api/issues/161), two new images for versions 6 and 7 of mongoDB are now available. Just comment and uncomment the image you prefer. **The mongoDB image that is recommended for production is the one at version 7 (default one).**
 
-## Add your files
+### Upgrading MongoDB to version 6 from a container with an existing data for version 5
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+This version is compatible with previous version 5. Just build the container with the version 6 uncommented and you will be ready to use it without further actions on your side.
+
+### Upgrading MongoDB to version 7 from a container with an existing data for version 5
+
+If your container you want to upgrade is version 5 and you want version 7, first you will have to rebuild the container with the version 6. After that you will need to go to the mongoshell of the container:
+
+```bash
+docker exec -it mongoprod mongosh
+```
+
+And go to admin database:
+
+```bash
+use admin
+```
+
+Once authenticated, you will need to make your mongodb instance upgrades compatible with version 6 by executing the following command:
+
+```bash
+db.adminCommand({ setFeatureCompatibilityVersion: "6.0" })
+```
+
+After that, stop the container, comment version 6 and uncomment image for version 7 and rebuild the container and your mongoDB will be upgraded to version 7.
+
+### Upgrading MongoDB to version 8 from a container with an existing data for version 7
+
+If your container you want to upgrade is version 7 and you want version 8, the procedure is a bit more complex than for other mongo version updates.
+
+First of all, you will need to dump your database executing the following command:
+
+```bash
+docker exec mongoprod mongodump \                  
+  -u root \
+  -p example \
+  --authenticationDatabase admin \
+  --out /data/db/dump
+```
+
+After that, you will need to copy out the dumped files from the volume to your root local filesystem:
+```bash
+cp -r ./beacon/connections/mongo/data/db/dump ./dump
+```
+
+After that, delete completely the mongo instance with version 7:
+```bash
+docker stop mongoprod
+docker rm mongoprod
+```
+
+And the persistent data remaining:
+```bash
+rm -r beacon/connections/mongo/data/db
+```
+
+If all steps before have completed successfully, comment version 7 and uncomment version 8 for db service (mongo) at `docker-compose.yml` file. Then, build the mongo instance with version 8:
+```bash
+docker compose up -d --build db  
+```
+
+Copy the dumped files to the persistent folder in your new mongo version 8 instance:
+```bash
+cp -r ./dump ./beacon/connections/mongo/data/db 
+```
+
+And restore the dumped files to be compatible with version 8 of mongo instance:
+```bash
+docker exec mongoprod mongorestore \            
+  -u root \
+  -p example \
+  --authenticationDatabase admin \
+  --drop \
+  /data/db/dump
+```
+
+Then remove the dumped files that have already been inserted to your new mongo instance with version 8:
+```bash
+rm -r dump 
+```
+
+And reindex the data:
+```bash
+docker exec beaconprod python -m beacon.connections.mongo.reindex
+```
+
+### Downgrading MongoDB to version 5 from an exising mongodb container with a greater version
+
+First, you will have to build the mongodb container using version 6. When up and running, execute the next commands:
+
+```bash
+docker exec -it mongoprod mongosh
+```
+
+And go to admin database:
+
+```bash
+use admin
+```
+
+Once authenticated, you will need to make your mongodb instance upgrades compatible with version 6 by executing the following command:
+
+```bash
+db.adminCommand({ setFeatureCompatibilityVersion: "5.0" })
+```
+
+After that, stop the container, comment version 6 and uncomment image for version 5 and rebuild the container and your mongoDB will be downgraded to version 5.
+
+### TLS configuration
+
+To enable TLS for the Becaon API set `beacon_server_crt` and `beacon_server_key` to the full paht of the server certificate and server key in `beacon/conf/conf.py` file.
+
+#### TLS secured MongoDB
+
+Edit the file `beacon/connections/mongo/conf.py` and set `database_certificate` to the full path to the client certificate. If a private CA is used also set the `database_cafile` to the full path to the CA certificate.
+
+* The MongoDB client certificate should be in the combined PEM format `client.key + "\n" + client.crt`
+
+For more information and have a testing on TLS, please go to [mongoDB official documentation website](https://www.mongodb.com/docs/v7.1/appendix/security/appendixA-openssl-ca/).
+
+## Prerequisites
+
+You should have installed:
+
+- [Docker](https://docs.docker.com/engine/install/)
+- [Docker Compose](https://docs.docker.com/compose/install/)
+- Data from [RI TOOLS](https://github.com/EGA-archive/beacon2-ri-tools-v2). Please, bear in mind that the datasetId for your records must match the id for the dataset in the /datasets entry type. 
+
+### Light up the database and the Beacon
+
+#### Up the containers
+
+If you are using a build with all the services in the same cluster, you can use:
+
+```bash
+docker compose up -d --build
+```
+
+Note: If you have an Apple Silicon Mac and use [Colima](https://github.com/abiosoft/colima) as your container runtime, you may have to change the default Colima settings for the Mongo docker container to start correctly.
+See [Fredrik Mørstad](https://stackoverflow.com/users/11494958/fredrik-m%c3%b8rstad)'s answer to [this stackoverflow post](https://stackoverflow.com/questions/67498836/docker-chown-changing-ownership-of-data-db-operation-not-permitted) for guidance on how to resolve this issue.
+
+Alternatively. if you are updating the BeaconPI instance from a previous version, it is recommended to use the next commands:
+
+```bash
+docker stop beaconprod db
+docker compose build --no-cache beaconprod db
+docker compose up -d --force-recreate beaconprod db
+```
+
+#### Up the containers (with services in independent servers)
+
+If you wish to have each service (or some of them) in different servers, you will need to use the remote version of the docker compose file, and deploy the remote services you need by selecting them individually in the build. Example:
+
+```bash
+docker-compose -f docker-compose.remote.yml up -d --build beaconprod
+```
+
+After that, you will need to configure the IPs in the different conf files to make them connect. Remember to bind the IP in mongo to 0.0.0.0 in case you are making an independent deployment of the beacon and the mongodb.
+
+#### Load the data
+
+To load the database (mongo) just copy your files in the data folder. Then, locate yourself in the mongo folder:
+
+```bash
+cd beacon/connections/mongo
+```
+
+And execute the next commands (only the ones you need):
+
+```bash
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/datasets.json --collection datasets
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/individuals.json --collection individuals
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/cohorts.json --collection cohorts
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/analyses.json --collection analyses
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/biosamples.json --collection biosamples
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/genomicVariations.json --collection genomicVariations
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/runs.json --collection runs
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/targets.json --collection targets
+	docker exec mongoprod mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --file /data/caseLevelData.json --collection caseLevelData
+```
+
+Alternatively, now also you can have your json gzipped and insert them in a one step injection with the next commands:
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.isciii.es/bu-isciii/beacon2-pi-api.git
-git branch -M master
-git push -uf origin master
+gunzip --stdout genomicVariations.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection genomicVariations'
+gunzip --stdout analyses.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection analyses'
+gunzip --stdout biosamples.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection biosamples'
+gunzip --stdout datasets.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection datasets'
+gunzip --stdout cohorts.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection cohorts'
+gunzip --stdout runs.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection runs'
+gunzip --stdout individuals.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection individuals'
+gunzip --stdout targets.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection targets'
+gunzip --stdout caseLevelData.json.gz | docker exec -i mongoprod sh -c 'mongoimport --jsonArray --uri "mongodb://root:example@127.0.0.1:27017/beacon?authSource=admin" --collection caseLevelData'
 ```
 
-## Integrate with your tools
+This loads the JSON files inside of the `data` folder into the MongoDB database container. Each time you import data you will have to create indexes for the queries to run smoothly. Please, check the next point about how to Create the indexes.
 
-* [Set up project integrations](https://gitlab.isciii.es/bu-isciii/beacon2-pi-api/-/settings/integrations)
+#### Create the indexes
 
-## Collaborate with your team
+Remember to do this step every time you import new data!!
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+You can create the necessary indexes running the following Python script:
 
-## Test and Deploy
+```bash
+docker exec beaconprod python -m beacon.connections.mongo.reindex
+```
 
-Use the built-in continuous integration in GitLab.
+#### Fetch the ontologies and extract the filtering terms
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+> This step consists of analyzing all the collections of the Mongo database for first extracting the ontology OBO files and then filling the filtering terms endpoint with the information of the data loaded in the database.
 
-***
+You can automatically fetch the ontologies and extract the filtering terms running the following script:
 
-# Editing this README
+```bash
+docker exec beaconprod python -m beacon.connections.mongo.extract_filtering_terms
+```
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+#### Get descendant and semantic similarity terms
 
-## Suggestions for a good README
+*  If you have the ontologies loaded and the filtering terms extracted* , you can automatically get their descendant and semantic similarity terms by following the next two steps:
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+1. Add your .obo files inside [ontologies](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/connections/mongo/ontologies) naming them as the ontology prefix in lowercase (e.g. ncit.obo) and rebuild the beacon container with:
 
-## Name
-Choose a self-explaining name for your project.
+2. Run the following script:
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+docker exec beaconprod python -m beacon.connections.mongo.get_descendants
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+#### Check the logs
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Check the logs until the beacon is ready to be queried:
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+```bash
+docker compose logs -f beaconprod
+```
 
 ## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+You can query the beacon using GET or POST. Below, you can find some examples of usage:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+> For simplicity (and readability), we will be using [HTTPie](https://github.com/httpie/httpie).
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### Using GET
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+Querying this endpoit it should return the 13 variants of the beacon (paginated):
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+```bash
+http GET http://localhost:5050/api/g_variants
+```
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+You can also add [request parameters](https://github.com/ga4gh-beacon/beacon-v2-Models/blob/main/BEACON-V2-Model/genomicVariations/requestParameters.json) to the query, like so:
 
-## License
-For open source projects, say how it is licensed.
+```bash
+http GET http://localhost:5050/api/individuals?filters=NCIT:C16576,NCIT:C42331
+```
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+### Using POST
+
+You can use POST to make the previous query. With a `request.json` file like this one:
+
+```json
+{
+    "meta": {
+        "apiVersion": "2.0"
+    },
+    "query": {
+        "requestParameters": {
+    "alternateBases": "G" ,
+    "referenceBases": "A" ,
+"start": [ 16050074 ],
+            "end": [ 16050568 ],
+	    "referenceName": "22",
+        "assemblyId": "GRCh37"
+        },
+        "includeResultsetResponses": "HIT",
+        "pagination": {
+            "skip": 0,
+            "limit": 10
+        },
+        "testMode": false,
+        "requestedGranularity": "record"
+    }
+}
+
+```
+
+You can execute:
+
+```bash
+curl \
+  -H 'Content-Type: application/json' \
+  -X POST \
+  -d '{
+    "meta": {
+        "apiVersion": "2.0"
+    },
+    "query": {
+        "requestParameters": {
+    "alternateBases": "G" ,
+    "referenceBases": "A" ,
+"start": [ 16050074 ],
+            "end": [ 16050568 ],
+	    "referenceName": "22",
+        "assemblyId": "GRCh37"
+        },
+        "includeResultsetResponses": "HIT",
+        "pagination": {
+            "skip": 0,
+            "limit": 10
+        },
+        "testMode": false,
+        "requestedGranularity": "record"
+    }
+}' \
+  http://localhost:5050/api/g_variants
+
+
+```
+
+But you can also use complex filters:
+
+```json
+{
+    "meta": {
+        "apiVersion": "2.0"
+    },
+    "query": {
+        "filters": [
+            {
+                "id": "UBERON:0000178",
+                "scope": "biosample",
+                "includeDescendantTerms": false
+            }
+        ],
+        "includeResultsetResponses": "HIT",
+        "pagination": {
+            "skip": 0,
+            "limit": 10
+        },
+        "testMode": false,
+        "requestedGranularity": "count"
+    }
+}
+```
+
+You can execute:
+
+```bash
+http POST http://localhost:5050/api/biosamples --json < request.json
+```
+
+And it will use the ontology filter to filter the results.
+
+## Allowing authentication/authorization
+
+Go to [auth folder](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/auth/idp_providers) and create an .env file with the next Oauthv2 OIDC Identity Provider Relying Party known information:
+```bash
+CLIENT_ID='your_idp_client_id'
+CLIENT_SECRET='your_idp_client_secret'
+USER_INFO='https://login.elixir-czech.org/oidc/userinfo'
+INTROSPECTION='https://login.elixir-czech.org/oidc/introspect'
+ISSUER='https://login.elixir-czech.org/oidc/'
+JWKS_URL='https://login.elixir-czech.org/oidc/jwk'
+```
+
+For Keycloak IDP, an "aud" parameter will need to be added to the token's mappers, matching the Audience for the Keycloak realm.
+
+## Dataset configuration
+
+To state if a dataset is test or not or if is synthetic or not, you have to modify the [datasets_conf.yml](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/conf/datasets/datasets_conf.yml), writing the name of the dataset you want to declare and the two possible variables **isTest** and **isSynthetic** with a boolean value.
+
+## Making a dataset public/registered/controlled
+
+In order to assign the security level for a dataset in your beacon, please go to [datasets_permissions.yml](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/permissions/datasets/datasets_permissions.yml) and add your dataset you wish to assign the permissions for it. The 3 possible options to allow for the dataset are public, registered or controlled, which needs to be in the first item under the dataset name. Public means that authentication is not required, registered means authentication required and controlled means authentication required and with specific permissions for the authenticated user. After that, depending on the security level you assigned to the dataset, you can set a **default_entry_types_granularity**, which will set which is the maximum granularity allowed for this dataset, except for the **entry_types_exceptions**, that can assign a particular granularity for a particular entry type. Beware that the entry type needs to match the entry type id you set for each of the entry type files in their respective conf file: id of analysis, individual, etc. 
+```
+CINECA_synthetic_cohort_EUROPE_UK1:
+  public:
+    default_entry_types_granularity: record
+    entry_types_exceptions:
+      - cohort: boolean
+
+random_dataset:
+  registered:
+    default_entry_types_granularity: count
+    entry_types_exceptions:
+      - individual: boolean
+```
+If you have assigned a controlled security level then you can assign a particular granularity per user and per entry type per user. You can do that by creating a **user-list** array with items that belong to each user and that need to have the following structure:
+```
+AV_Dataset:
+  controlled:
+    default_entry_types_granularity: record
+    entry_types_exceptions:
+      - individual: boolean
+    user-list:
+      - user_e-mail: jane.smith@beacon.ga4gh
+        default_entry_types_granularity: count
+        entry_types_exceptions:
+          - individual: record
+``` 
+
+## Managing configuration
+
+### Generic configuration
+
+The beacon needs some configuration in order to show the correct mappings or information. In order to do that, the next variables inside [conf.py](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/conf/conf.py) can be modified for that purpose, being **uri** a critical one for showing the correct domain in the mappings of your beacon. The **uri_subpath** will be added behind this **uri** variable, in case there is an extension of the domain for your beacon. See next paragraph: Tips for configuring a nginx proxy compatible with Beacon PI.
+
+```bash
+beacon_id = 'org.ega-archive.beacon-ri-demo'  # ID of the Beacon
+beacon_name = 'Beacon Reference Implementation demo'  # Name of the Beacon service
+api_version = 'v2.0.0' # Version of the Beacon implementation
+uri = 'http://localhost:5050'
+uri_subpath = '/api'
+complete_url = uri + uri_subpath
+environment = 'test'
+description = r"This Beacon is based on synthetic data hosted at the <a href='https://ega-archive.org/datasets/EGAD00001003338'>EGA</a>. The dataset contains 2504 samples including genetic data based on 1K Genomes data, and 76 individual attributes and phenotypic data derived from UKBiobank."
+version = api_version_yaml['api_version']
+welcome_url = 'https://beacon.ega-archive.org/'
+alternative_url = 'https://beacon.ega-archive.org/api'
+create_datetime = '2021-11-29T12:00:00.000000'
+update_datetime = ''
+default_beacon_granularity = "record" # boolean, count or record
+security_levels = ['PUBLIC', 'REGISTERED', 'CONTROLLED']
+documentation_url = 'https://b2ri-documentation-demo.ega-archive.org/'
+cors_urls = ["http://localhost:3003", "http://localhost:3000"]
+
+# Service Info
+ga4gh_service_type_group = 'org.ga4gh'
+ga4gh_service_type_artifact = 'beacon'
+ga4gh_service_type_version = '1.0'
+
+# Organization info
+org_id = 'EGA'  # Id of the organization
+org_name = 'European Genome-Phenome Archive (EGA)'  # Full name
+org_description = 'The European Genome-phenome Archive (EGA) is a service for permanent archiving and sharing of all types of personally identifiable genetic and phenotypic data resulting from biomedical research projects.'
+org_adress = 'C/ Dr. Aiguader, 88, PRBB Building 08003 Barcelona, Spain'
+org_welcome_url = 'https://ega-archive.org/'
+org_contact_url = 'mailto:beacon.ega@crg.eu'
+org_logo_url = 'https://legacy.ega-archive.org/images/logo.png'
+org_info = ''
+``` 
+
+#### Tips for configuring a nginx proxy compatible with BeaconPI conf.py uri and uri_subpath vars
+
+If you are building a nginx proxy on top of beacon PI instance, the configuration of your nginx proxy can be a bit tricky if you don't have in mind what do uri and uri_subpath do. First of all, uri sets the root url of your beacon, and uri_subpath adds an extension to each of the endpoints' routes.
+This means, that if you want to add a nginx proxy with an extension between the root url and the /api (uri_subpath), you will need to set the extension to the root url of the localhost, like this:
+```nginx
+location /extension/api/ {
+    proxy_pass http://localhost:5050;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+And your conf.py variables will need to look like:
+```bash
+uri = 'https://<yourdomain>'
+uri_subpath = '/extension/api'
+complete_url = uri + uri_subpath
+```
+
+### Models configuration
+
+#### Enable/Disable model
+
+Now, beacon PI admits different models to be plugged in. By default, two models come with beacon PI, which are:
+- EUCAIM
+- ga4gh/beacon_v2_default_model
+
+In order to enable or disable a model, you need to edit the conf/models/models_conf.yml file and set their enabled values to True or False as preferred, like shown below:
+```yml
+ga4gh/beacon_v2_default_model:
+  model_enabled: True
+
+EUCAIM:
+  model_enabled: True
+```
+
+#### Add a new model
+
+On the other hand, to add a new model, you need to create a new folder with the name of your model and add three folders within the new model: conf, connections, validator, with these exact same names.
+In the folder conf you need to add the yml files of each entity of the model inside a folder called entry_types. The name of the files need to match the id of the entity (e.g. analysis.yml will show analysis as the main key). The info inside needs to have the same parameters shown here:
+```yml
+analysis:
+  entry_type_enabled: True
+  max_granularity: record
+  endpoint_name: analyses
+  open_api_definition: https://raw.githubusercontent.com/ga4gh-beacon/beacon-v2/main/models/json/beacon-v2-default-model/analyses/endpoints.json
+  allow_queries_without_filters: True
+  allow_id_query: True # endpoint_name/{id}
+  response_type: non_collection
+  connection:
+    name: mongo
+    database: beacon
+    table: analyses
+    functions:
+      function_name_assigned: get_phenotypic_endpoint
+      id_query_function_name_assigned: get_phenotypic_endpoint_with_id
+  info:
+    name: Bioinformatics analysis
+    ontology_id: edam:operation_2945
+    ontology_name: Analysis
+    description: Apply analytical methods to existing data of a specific type.
+  schema:
+    specification: Beacon v2
+    default_schema_id: beacon-analysis-v2.0.0
+    default_schema_name: Default schema for a bioinformatics analysis
+    reference_to_default_schema_definition: https://raw.githubusercontent.com/ga4gh-beacon/beacon-v2/main/models/json/beacon-v2-default-model/analyses/defaultSchema.json
+    default_schema_version: v2.0.0
+    supported_schemas:
+      - beacon-analysis-v2.0.0
+      - beacon-analysis-v2.0.1
+      - beacon-analysis-v2.1.0
+      - beacon-analysis-v2.1.1
+      - beacon-analysis-v2.1.2
+      - beacon-analysis-v2.2.0
+  lookups:
+    biosample:
+      endpoint_name: analyses/{id}/biosamples
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: biosamples
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+    cohort:
+      endpoint_name: analyses/{id}/cohorts
+      response_type: collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: cohorts
+        functions:
+          function_name_assigned: get_cross_collections
+    dataset:
+      endpoint_name: analyses/{id}/datasets
+      response_type: collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: datasets
+        functions:
+          function_name_assigned: get_cross_collections
+    genomicVariant:
+      endpoint_name: analyses/{id}/g_variants
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: genomicVariations
+        functions:
+          function_name_assigned: get_variants_of_phenotypic_endpoint
+    individual:
+      endpoint_name: analyses/{id}/individuals
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: individuals
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+    run:
+      endpoint_name: analyses/{id}/runs
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: runs
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+```
+Note: lookups entries can vary depending on the entities available for the model.
+Also, the connections folder needs to have a folder with the name of the connection for the model (only mongo available now) and then have the minimum files (collections.py and non_collections.py) with the functions that are shown in the yml conf file for each entity.
+Lastly, in validator, pydantic classes per entity and collection/non_collection type need to be added, with the name of the schema they belong to and with the different properties and values that each of the entity carries in them.
+
+### Budget configuration
+
+If you wish to put a limit on how many queries can a user or a certain IP make to your beacon, that is now possible. In order to do that, edit the the variables under *Query budget* inside [conf.py](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/conf/conf.py). 
+
+```bash
+# Query Budget
+query_budget_per_user = False
+query_budget_per_ip = False
+query_budget_amount = 3
+query_budget_time_in_seconds = 20
+query_budget_database = 'mongo'
+query_budget_db_name = 'beacon'
+query_budget_table = 'budget'
+```
+
+The variables **query_budget_per_user** and **query_budget_per_ip** are boolean, and if True, they will restrict the queries per user and ip. These depend on **query_budget_amount** which will tell the amount allowed per user/ip and **query_budge_time_in_seconds** which will be the period of time that this amount of queries attempt will last. Bear in mind that activating query budget per user means that if a user is not authenticated, the query will fail unless the query budget per ip is also activated. Both ip and user budgets can be activated at the same time, having preference per user but if unauthenticated, ip queries will also be valid.
+
+### Query rounding
+
+The last thing you can configure inside [conf.py](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/conf/conf.py) is query rounding, editing the variables under that name.
+
+```bash
+# Query Rounding
+imprecise_count=0 # If imprecise_count is 0, no modification of the count will be applied. If it's different than 0, count will always be this number when count is smaller than this number.
+round_to_tens=False # If true, the rounding will be done to the immediate superior tenth if the imprecise_count is 0
+round_to_hundreds=False # If true, the rounding will be done to the immediate superior hundredth if the imprecise_count is 0 and the round_to_tens is false
+```
+
+The variable **imprecise_count** will override all the others and will tell beacon to round the counts to a number equal or greater than the one assigned to this variable. After that, the **round_to_tens** is the variable that will have priority if true, and will round a count to the immediate superior tenth. The last one **round_to_hundreds** will do the same as the one before but rounding to the immedate superior hundredth.
+
+### Entry types configuration
+
+The entry types configuration now works with yml files inside each model. You can edit the values of the parameters below (the values after the :). The keys have to remain the same as shown below.
+
+```yml
+analysis:
+  entry_type_enabled: True
+  max_granularity: record
+  endpoint_name: analyses
+  open_api_definition: https://raw.githubusercontent.com/ga4gh-beacon/beacon-v2/main/models/json/beacon-v2-default-model/analyses/endpoints.json
+  allow_queries_without_filters: True
+  allow_id_query: True # endpoint_name/{id}
+  response_type: non_collection
+  connection:
+    name: mongo
+    database: beacon
+    table: analyses
+    functions:
+      function_name_assigned: get_phenotypic_endpoint
+      id_query_function_name_assigned: get_phenotypic_endpoint_with_id
+  info:
+    name: Bioinformatics analysis
+    ontology_id: edam:operation_2945
+    ontology_name: Analysis
+    description: Apply analytical methods to existing data of a specific type.
+  schema:
+    specification: Beacon v2
+    default_schema_id: beacon-analysis-v2.0.0
+    default_schema_name: Default schema for a bioinformatics analysis
+    reference_to_default_schema_definition: https://raw.githubusercontent.com/ga4gh-beacon/beacon-v2/main/models/json/beacon-v2-default-model/analyses/defaultSchema.json
+    default_schema_version: v2.0.0
+    supported_schemas:
+      - beacon-analysis-v2.0.0
+      - beacon-analysis-v2.0.1
+      - beacon-analysis-v2.1.0
+      - beacon-analysis-v2.1.1
+      - beacon-analysis-v2.1.2
+      - beacon-analysis-v2.2.0
+  lookups:
+    biosample:
+      endpoint_name: analyses/{id}/biosamples
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: biosamples
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+    cohort:
+      endpoint_name: analyses/{id}/cohorts
+      response_type: collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: cohorts
+        functions:
+          function_name_assigned: get_cross_collections
+    dataset:
+      endpoint_name: analyses/{id}/datasets
+      response_type: collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: datasets
+        functions:
+          function_name_assigned: get_cross_collections
+    genomicVariant:
+      endpoint_name: analyses/{id}/g_variants
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: genomicVariations
+        functions:
+          function_name_assigned: get_variants_of_phenotypic_endpoint
+    individual:
+      endpoint_name: analyses/{id}/individuals
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: individuals
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+    run:
+      endpoint_name: analyses/{id}/runs
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: runs
+        functions:
+          function_name_assigned: get_phenotypic_cross_query
+```
+These files are located in their respective folder (beacon/models/conf/entry_types).
+
+The most importants are the variable **endpoint_name**, which will change the name of the endpoint that will show the response for analysis type of records, the **max_granularity**, which will change the maximum granularity allowed for this particular entry type, the **allow_queries_without_filters**, which will allow queries without filters if True to that particular endpoint. Also, **defaultSchema_id** says which is the version of the schema of the records that are stored in this entry type and when receiving a requestedSchema different than this id, the beacon will respond with a bad request, as other schemas are not supported. The variables that are below *Map configuration* which will activate or deactivate the different endpoints related to this entry type. See explanation next to each of the variables to know more.
+
+### Test Mode
+
+For verifying your beacon, there are datasets that you can reproduce from the real data ones, that can serve as test but with fake data. When verifying your beacon, the verifiers will test those datasets. Also, for unit testing, there is a test dataset we use. For declaring your dataset a test dataset, you have to edit the [datasets_conf.yml](https://github.com/EGA-archive/beacon2-pi-api/blob/main/beacon/conf/datasets/datasets_conf.yml) file and add an isTest: true parameter under the dataset desired, like this example:
+
+```bash
+CINECA_synthetic_cohort_EUROPE_UK1:
+  isTest: false
+test:
+  isSynthetic: true
+  isTest: true
+```
+
+### Execute the changes
+
+After editing any comfiguration variable, save the file and restart the API to apply the changes by executing the next command:
+
+```bash
+docker compose restart beaconprod
+```
+
+### State checks
+
+Now state checks are available through `/health` endpoint. The implemented checks and their flow are the ones that are shown in the diagram below:
+
+![MongoDB vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/Machine_State_v3.jpg)
+
+## Fix for MongoDB exploit (CVE-2025-14847)
+
+Beacon PI repository has been updated so the exploit for MongoDB (CVE-2025-14847) is not an issue anymore. In order to do that, the following points have been implemented:
+* Removed exposing ports in docker-compose.yml file
+* Built done from a mongod.conf file
+* Mongo image for major version 5 adjusted to 5.0.32, not allowing prior versions with the vulnerability to be built.
+
+**Please, make sure you update your mongoDB instance and rebuild the mongoDB container after this update.**
+
+The steps to reproduce this exploit and check that your instance is not vulnerable anymore is to download this [repo](https://github.com/Security-Phoenix-demo/mongobleed-exploit-CVE-2025-14847) and insert it in beacon folder.
+
+Then build the beaconprod conainer and execute the next command:
+```bash
+docker exec -it beaconprod python beacon/mongobleed-exploit-CVE-2025-14847-main/exploit/mongobleed.py --host mongoprod
+```
+If the message is something like: 
+![MongoDB no vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/mongobleed_ok.png)
+Then it means the instance is safe.
+Otherwise, you would get a message like:
+![MongoDB vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/mongobleed_vuln.png)
+
+## Tests report
+
+![Beacon prod concurrency test](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/concurrencytest.png)
+
+
