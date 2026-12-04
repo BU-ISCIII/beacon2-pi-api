@@ -263,6 +263,28 @@ allowed_uris = ['http://beaconaf-isciiiciber.isciiides.es:8443/api', 'http://api
 
 - Si se añade otro nombre público o se pasa a HTTPS, hay que añadirlo aquí con el esquema y el puerto exactos.
 
+### Polyfill de `crypto.randomUUID` en Template UI (temporal)
+
+Los botones **AF** y **Details** de Template UI llaman a `crypto.randomUUID()`. El navegador solo ofrece esa función en un contexto seguro (HTTPS o `localhost`). Con la UI servida por `http://` en el puerto 8443, los botones fallan.
+
+Mientras no haya HTTPS, se resuelve con dos piezas:
+
+- `template-ui/config/randomuuid-polyfill.js`: define `crypto.randomUUID()` con `crypto.getRandomValues()` cuando el navegador no la ofrece. Si la función ya existe, no hace nada.
+- Dos líneas en el vhost de la UI de `conf/beacon_apache_reverse_proxy.conf`, que insertan el script en el `<head>` de cada página HTML (usa `mod_substitute`):
+
+```apache
+AddOutputFilterByType SUBSTITUTE text/html
+Substitute "s#<head>#<head><script src='/config/randomuuid-polyfill.js'></script>#i"
+```
+
+Comprobar que Apache inserta el script:
+
+```bash
+curl -s http://beaconaf-isciiiciber.isciiides.es:8443/ | grep -o "randomuuid-polyfill"
+```
+
+**Cuando se active HTTPS**, hay que quitar las dos líneas del vhost y el fichero `randomuuid-polyfill.js`, y recrear `apache-beacon`.
+
 **Pendiente:** certificados institucionales y terminación TLS en Apache para acceso exterior.
 
 ## Preparar permisos y SELinux
