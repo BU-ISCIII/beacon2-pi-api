@@ -40,6 +40,7 @@ set +a
 required_variables=(
     APP_ROOT
     BIND_ROOT
+    MONGO_BIND_ROOT
     APP_LOG_DIR
 
     MONGO_UID MONGO_GID
@@ -113,7 +114,7 @@ if [[ -n "${running_containers}" ]]; then
     exit 1
 fi
 
-MONGO_ROOT="${BIND_ROOT}/runtime/mongo"
+MONGO_ROOT="${MONGO_BIND_ROOT}/runtime/mongo"
 POSTGRES_DATA="${BIND_ROOT}/runtime/postgres/data"
 ADMIN_UI_DATA="${BIND_ROOT}/runtime/admin-ui"
 CERTS_DIR="${BIND_ROOT}/etc/certs"
@@ -288,6 +289,7 @@ if command -v getenforce >/dev/null 2>&1 &&
             "${APP_ROOT}/conf"
             "${APP_ROOT}/template-ui"
             "${BIND_ROOT}"
+            "${MONGO_ROOT}"
             "${APP_LOG_DIR}"
             "${APP_LOG_DIR}/apache"
         )

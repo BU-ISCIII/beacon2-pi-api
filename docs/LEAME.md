@@ -96,12 +96,19 @@ ${BIND_ROOT}/
 └── runtime/
     ├── admin-ui/
     │   └── db.sqlite3
-    ├── mongo/
-    │   ├── db/
-    │   ├── configdb/
-    │   └── caseLevelData/
     └── postgres/
         └── data/
+```
+
+Los datos de MongoDB van en `${MONGO_BIND_ROOT}`, que puede ser igual que `${BIND_ROOT}` o apuntar a otro disco:
+
+```text
+${MONGO_BIND_ROOT}/
+└── runtime/
+    └── mongo/
+        ├── db/
+        ├── configdb/
+        └── caseLevelData/
 ```
 
 Los logs se almacenan en:
@@ -121,6 +128,7 @@ En la instalación validada:
 ```dotenv
 APP_ROOT=/opt/containers_apps/beacon/beacon2-pi-api
 BIND_ROOT=/srv/containers/bind/beacon
+MONGO_BIND_ROOT=/impact_data/raw_data/beacon
 APP_LOG_DIR=/var/log/local/beacon/apps
 ```
 
@@ -141,6 +149,8 @@ sudo chown -R _USER-RUNNING-PODMAN_:_USER-RUNNING-PODMAN_ \
   /var/log/local/beacon
 
 ```
+
+Si `MONGO_BIND_ROOT` es distinto de `BIND_ROOT`, ese directorio también debe existir y pertenecer al usuario que ejecuta Podman.
 
 No es necesario crear manualmente todos los subdirectorios internos. Más adelante, `deploy/fix_permissions.sh` creará las rutas necesarias y aplica los UIDs, GIDs y etiquetas correspondientes.
 
@@ -824,6 +834,13 @@ tar -C "${BIND_ROOT}" \
   -cpf "${BACKUP_DIR}/beacon_bind_data.tar" .
 ```
 
+Si `MONGO_BIND_ROOT` es distinto de `BIND_ROOT`, el `tar` anterior no incluye MongoDB. Guárdalo aparte:
+
+```bash
+tar -C "${MONGO_BIND_ROOT}" \
+  -cpf "${BACKUP_DIR}/beacon_mongo_data.tar" runtime/mongo
+```
+
 Opcionalmente, guarda los logs:
 
 ```bash
@@ -919,6 +936,14 @@ set +a
 rm -rf "${BIND_ROOT:?}/"*
 tar -C "${BIND_ROOT}" \
   -xpf "${BACKUP_DIR}/beacon_bind_data.tar"
+```
+
+Si MongoDB está en un `MONGO_BIND_ROOT` distinto:
+
+```bash
+rm -rf "${MONGO_BIND_ROOT:?}/runtime/mongo"
+tar -C "${MONGO_BIND_ROOT}" \
+  -xpf "${BACKUP_DIR}/beacon_mongo_data.tar"
 ```
 
 Repara permisos:

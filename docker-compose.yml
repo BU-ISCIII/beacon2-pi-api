@@ -116,9 +116,9 @@ services:
     volumes:
       - ${APP_ROOT}/beacon/connections/mongo/mongo-init/:/docker-entrypoint-initdb.d/:ro
       - ${APP_ROOT}/beacon/connections/mongo/data:/data:ro
-      - ${BIND_ROOT}/runtime/mongo/db:/data/db
-      - ${BIND_ROOT}/runtime/mongo/configdb:/data/configdb
-      - ${BIND_ROOT}/runtime/mongo/caseLevelData:/data/caseLevelData
+      - ${MONGO_BIND_ROOT}/runtime/mongo/db:/data/db
+      - ${MONGO_BIND_ROOT}/runtime/mongo/configdb:/data/configdb
+      - ${MONGO_BIND_ROOT}/runtime/mongo/caseLevelData:/data/caseLevelData
       - ${APP_ROOT}/beacon/connections/mongo/mongod.conf:/etc/mongod.conf:ro
       - ${APP_LOG_DIR}/mongodb/mongod.log:/var/log/mongodb/mongod.log
       #- ./test-server1.pem:/test-server1.pem
