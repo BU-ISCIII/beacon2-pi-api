@@ -15,16 +15,16 @@
 
   "ui": {
     "title": "ISCIII-CIBER Beacon Browser",
-    "favicon": "/assets/logos/favicon.ico",
+    "favicon": "/config/favicon.png",
 
     "colors": {
-      "primary": "#3176B1",
-      "darkPrimary": "#173D5D",
-      "secondary": "#FFE4D4"
+      "primary": "#1D4175",
+      "darkPrimary": "#142E52",
+      "secondary": "#E0F7F2"
     },
 
     "logos": {
-      "main": "/assets/logos/main.svg",
+      "main": "/config/logo-Impact-w.svg",
       "founders": []
     },
 
