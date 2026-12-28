@@ -300,7 +300,6 @@ El script:
 - configura los datos de MongoDB;
 - configura la base SQLite de Admin UI;
 - prepara los logs;
-- configura los certificados;
 - aplica etiquetas SELinux `container_file_t:s0`;
 - elimina niveles MCS privados residuales;
 - aplica ACL para que Admin UI pueda modificar la configuración de Beacon.

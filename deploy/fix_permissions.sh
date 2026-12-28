@@ -110,7 +110,6 @@ bash "${ROOT_DIR}/deploy/init_configuration.sh"
 CONFIG_ROOT="${BIND_ROOT}/etc"
 MONGO_ROOT="${MONGO_BIND_ROOT}/runtime/mongo"
 ADMIN_UI_DATA="${BIND_ROOT}/runtime/admin-ui"
-CERTS_DIR="${BIND_ROOT}/etc/certs"
 
 echo "Creando rutas necesarias (${SERVICE})..."
 
@@ -241,28 +240,6 @@ if want apache-beacon; then
         "${APP_LOG_DIR}/apache"
 fi
 
-if want beaconprod; then
-    echo "Ajustando certificados de Beacon..."
-
-    if podman unshare test -f "${CERTS_DIR}/beacon_server.crt"; then
-        podman unshare chown \
-            "${BEACON_UID}:${BEACON_GID}" \
-            "${CERTS_DIR}/beacon_server.crt"
-
-        podman unshare chmod 0644 \
-            "${CERTS_DIR}/beacon_server.crt"
-    fi
-
-    if podman unshare test -f "${CERTS_DIR}/beacon_server.key"; then
-        podman unshare chown \
-            "${BEACON_UID}:${BEACON_GID}" \
-            "${CERTS_DIR}/beacon_server.key"
-
-        podman unshare chmod 0600 \
-            "${CERTS_DIR}/beacon_server.key"
-    fi
-fi
-
 echo "Ajustando etiquetas SELinux..."
 
 if command -v getenforce >/dev/null 2>&1 &&
@@ -299,7 +276,6 @@ if command -v getenforce >/dev/null 2>&1 &&
             "${APP_ROOT}/beacon"
             "${CONFIG_ROOT}/beacon"
             "${APP_LOG_DIR}/beacon"
-            "${CERTS_DIR}"
         )
 
         want apache-beacon && selinux_paths+=(
@@ -346,8 +322,6 @@ if [[ "${SERVICE}" == "all" ]]; then
         "${APP_LOG_DIR}/beacon"
         "${APP_LOG_DIR}/mongodb/mongod.log"
         "${APP_LOG_DIR}/apache"
-        "${CERTS_DIR}/beacon_server.crt"
-        "${CERTS_DIR}/beacon_server.key"
     )
 else
     status_paths=()
@@ -365,8 +339,6 @@ else
 
     want beaconprod && status_paths+=(
         "${APP_LOG_DIR}/beacon"
-        "${CERTS_DIR}/beacon_server.crt"
-        "${CERTS_DIR}/beacon_server.key"
     )
 
     want apache-beacon && status_paths+=(
