@@ -9,7 +9,7 @@ ENV_FILE="${ENV_FILE:-${ROOT_DIR}/.env}"
 SERVICE="${1:-all}"
 
 if [[ "$#" -gt 1 ]]; then
-    echo "Uso: $0 [all|db|idp-db|admin-ui|beaconprod|apache-beacon|template-ui]" >&2
+    echo "Uso: $0 [all|db|admin-ui|beaconprod|apache-beacon|template-ui]" >&2
     exit 2
 fi
 
@@ -18,11 +18,11 @@ want() {
 }
 
 case "${SERVICE}" in
-    all|db|idp-db|admin-ui|beaconprod|apache-beacon|template-ui)
+    all|db|admin-ui|beaconprod|apache-beacon|template-ui)
         ;;
     *)
         echo "ERROR: servicio no soportado: ${SERVICE}" >&2
-        echo "Uso: $0 [all|db|idp-db|admin-ui|beaconprod|apache-beacon|template-ui]" >&2
+        echo "Uso: $0 [all|db|admin-ui|beaconprod|apache-beacon|template-ui]" >&2
         exit 2
         ;;
 esac
@@ -44,15 +44,12 @@ required_variables=(
     APP_LOG_DIR
 
     MONGO_UID MONGO_GID
-    POSTGRES_UID POSTGRES_GID
     BEACON_UID BEACON_GID
     APACHE_UID APACHE_GID
     ADMIN_UI_UID ADMIN_UI_GID
 
     BEACON_CONTAINER
     ADMIN_UI_CONTAINER
-    KEYCLOAK_CONTAINER
-    POSTGRES_CONTAINER
     MONGO_CONTAINER
     MONGO_EXPRESS_CONTAINER
     TEMPLATE_UI_CONTAINER
@@ -72,8 +69,6 @@ case "${SERVICE}" in
         target_containers=(
             "${BEACON_CONTAINER}"
             "${ADMIN_UI_CONTAINER}"
-            "${KEYCLOAK_CONTAINER}"
-            "${POSTGRES_CONTAINER}"
             "${MONGO_CONTAINER}"
             "${MONGO_EXPRESS_CONTAINER}"
             "${TEMPLATE_UI_CONTAINER}"
@@ -82,9 +77,6 @@ case "${SERVICE}" in
         ;;
     db)
         target_containers=("${MONGO_CONTAINER}")
-        ;;
-    idp-db)
-        target_containers=("${POSTGRES_CONTAINER}")
         ;;
     admin-ui)
         target_containers=("${ADMIN_UI_CONTAINER}")
@@ -115,7 +107,6 @@ if [[ -n "${running_containers}" ]]; then
 fi
 
 MONGO_ROOT="${MONGO_BIND_ROOT}/runtime/mongo"
-POSTGRES_DATA="${BIND_ROOT}/runtime/postgres/data"
 ADMIN_UI_DATA="${BIND_ROOT}/runtime/admin-ui"
 CERTS_DIR="${BIND_ROOT}/etc/certs"
 
@@ -129,12 +120,6 @@ if want db; then
         "${APP_LOG_DIR}/mongo"
 
     podman unshare touch "${APP_LOG_DIR}/mongodb/mongod.log"
-fi
-
-if want idp-db; then
-    mkdir -p \
-        "${POSTGRES_DATA}" \
-        "${APP_LOG_DIR}/postgres"
 fi
 
 if want admin-ui; then
@@ -161,14 +146,6 @@ if want db; then
     podman unshare chmod 0700 \
         "${MONGO_ROOT}/db" \
         "${MONGO_ROOT}/configdb"
-fi
-
-if want idp-db; then
-    echo "Ajustando PostgreSQL..."
-
-    # El entrypoint debe arrancar como root del namespace.
-    podman unshare chown -R 0:0 "${POSTGRES_DATA}"
-    podman unshare chmod 0700 "${POSTGRES_DATA}"
 fi
 
 if want admin-ui; then
@@ -237,15 +214,6 @@ if want db; then
         "${APP_LOG_DIR}/mongodb/mongod.log"
 fi
 
-if want idp-db; then
-    podman unshare chown -R \
-        "${POSTGRES_UID}:${POSTGRES_GID}" \
-        "${APP_LOG_DIR}/postgres"
-
-    podman unshare chmod 0755 \
-        "${APP_LOG_DIR}/postgres"
-fi
-
 if want apache-beacon; then
     podman unshare chown -R \
         "${APACHE_UID}:${APACHE_GID}" \
@@ -302,11 +270,6 @@ if command -v getenforce >/dev/null 2>&1 &&
             "${APP_LOG_DIR}/mongodb/mongod.log"
         )
 
-        want idp-db && selinux_paths+=(
-            "${POSTGRES_DATA}"
-            "${APP_LOG_DIR}/postgres"
-        )
-
         want admin-ui && selinux_paths+=(
             "${ADMIN_UI_DATA}"
             "${APP_ROOT}/adminui"
@@ -358,12 +321,10 @@ if [[ "${SERVICE}" == "all" ]]; then
     status_paths=(
         "${MONGO_ROOT}/db"
         "${MONGO_ROOT}/configdb"
-        "${POSTGRES_DATA}"
         "${ADMIN_UI_DATA}"
         "${ADMIN_UI_DATA}/db.sqlite3"
         "${APP_LOG_DIR}/beacon"
         "${APP_LOG_DIR}/mongodb/mongod.log"
-        "${APP_LOG_DIR}/postgres"
         "${APP_LOG_DIR}/apache"
         "${CERTS_DIR}/beacon_server.crt"
         "${CERTS_DIR}/beacon_server.key"
@@ -375,11 +336,6 @@ else
         "${MONGO_ROOT}/db"
         "${MONGO_ROOT}/configdb"
         "${APP_LOG_DIR}/mongodb/mongod.log"
-    )
-
-    want idp-db && status_paths+=(
-        "${POSTGRES_DATA}"
-        "${APP_LOG_DIR}/postgres"
     )
 
     want admin-ui && status_paths+=(

@@ -1,7 +1,6 @@
 version: '3.1'
 
 networks:
-  idp-priv:
   pub:
 
 services:
@@ -52,51 +51,6 @@ services:
       SQL_DATABASE: "${SQL_DATABASE}"
     networks:
       - pub
-
-  idp:
-    image: ${KEYCLOAK_IMAGE}
-    hostname: idp
-    container_name: ${KEYCLOAK_CONTAINER}
-    command:
-      - start-dev
-      - --import-realm
-    environment:
-      KEYCLOAK_ADMIN: "${KEYCLOAK_ADMIN}"
-      KEYCLOAK_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD}"
-      KC_DB: postgres
-      KC_DB_URL: "jdbc:postgresql://idp-db:5432/${POSTGRES_DB}"
-      KC_DB_USERNAME: "${POSTGRES_USER}"
-      KC_DB_PASSWORD: "${POSTGRES_PASSWORD}"
-      KC_HTTP_PORT: "8082"
-      KC_HTTP_RELATIVE_PATH: "${KEYCLOAK_RELATIVE_PATH}"
-      KC_PROXY: edge
-      KC_HOSTNAME_URL: "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}${KEYCLOAK_RELATIVE_PATH}"
-      KC_HOSTNAME_ADMIN_URL: "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}${KEYCLOAK_RELATIVE_PATH}"
-    volumes:
-      - ${APP_ROOT}/beacon/auth/realms/beacon-realm.json:/opt/keycloak/data/import/beacon-realm.json:ro
-    ports:
-      - "${KEYCLOAK_PORT}:8082"
-      - "${KEYCLOAK_HTTPS_PORT}:8443"
-    networks:
-      - idp-priv
-      - pub
-    depends_on:
-      - idp-db
-
-  idp-db:
-    image: ${POSTGRES_IMAGE}
-    hostname: idp-db
-    container_name: ${POSTGRES_CONTAINER}
-    command: postgres -c logging_collector=on -c log_directory=/var/log/postgresql -c log_filename=postgresql.log
-    environment:
-      POSTGRES_DB: "${POSTGRES_DB}"
-      POSTGRES_USER: "${POSTGRES_USER}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
-    volumes:
-      - ${BIND_ROOT}/runtime/postgres/data:/var/lib/postgresql/data
-      - ${APP_LOG_DIR}/postgres:/var/log/postgresql
-    networks:
-      - idp-priv
 
   db:
     #image: docker.io/library/mongo:5.0.32
@@ -173,7 +127,6 @@ services:
     depends_on:
       - beaconprod
       - template-ui
-      - idp
       - mongo-express
       - admin-ui
     ports:

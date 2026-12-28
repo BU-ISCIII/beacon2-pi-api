@@ -22,7 +22,6 @@ checks=(
     "Template UI|${BASE}/|200"
     "Beacon API (main host)|${BASE}/api/info|200"
     "Beacon API (API host)|${API_BASE}/api/info|200"
-    "Keycloak|${BASE}${KEYCLOAK_RELATIVE_PATH}/|200"
     "Admin UI|${BASE}/admin-ui/|200 302"
     "Mongo Express|${BASE}/mongo-express/|200 401"
 )
