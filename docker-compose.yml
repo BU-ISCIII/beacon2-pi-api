@@ -57,6 +57,9 @@ services:
     environment:
       SECRET_KEY: "${SECRET_KEY}"
       SQL_DATABASE: "${SQL_DATABASE}"
+      PUBLIC_HOST: "${PUBLIC_HOST}"
+      PUBLIC_SCHEME: "${PUBLIC_SCHEME}"
+      PUBLIC_PORT: "${PUBLIC_PORT}"
     networks:
       - pub
 

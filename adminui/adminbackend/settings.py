@@ -29,7 +29,14 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = ["localhost","127.0.0.1","admin-ui","beaconaf-isciiiciber.isciiides.es"]
+# Use the browser-facing endpoint, including when Forti terminates HTTPS.
+PUBLIC_HOST = os.getenv("PUBLIC_HOST", "beaconaf-isciiiciber.isciiides.es")
+PUBLIC_SCHEME = os.getenv("PUBLIC_SCHEME", "http")
+PUBLIC_PORT = os.getenv("PUBLIC_PORT", "8443")
+ALLOWED_HOSTS = ["localhost", "127.0.0.1", "admin-ui", PUBLIC_HOST]
+_public_suffix = "" if (PUBLIC_SCHEME, PUBLIC_PORT) in (("http", "80"), ("https", "443")) else f":{PUBLIC_PORT}"
+CSRF_TRUSTED_ORIGINS = [f"{PUBLIC_SCHEME}://{PUBLIC_HOST}{_public_suffix}"]
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https") if PUBLIC_SCHEME == "https" else None
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media/')
