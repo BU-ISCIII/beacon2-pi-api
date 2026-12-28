@@ -23,7 +23,6 @@ La ingesta de datasets y variantes se realiza mediante [`impact-tools`](https://
 - [Obtener o actualizar el código](#obtener-o-actualizar-el-código)
 - [Configurar `.env`](#configurar-env)
 - [Certificados y TLS](#certificados-y-tls)
-- [Backup antes de actualizar](#backup-antes-de-actualizar)
 - [Preparar permisos y SELinux](#preparar-permisos-y-selinux)
 - [Rotación de logs de MongoDB](#rotación-de-logs-de-mongodb)
 - [Construir y arrancar el stack](#construir-y-arrancar-el-stack)
@@ -263,7 +262,7 @@ Después de rellenar `.env`, ejecutar desde el clon de instalación (requiere Py
 bash deploy/configure_public_endpoints.sh
 ```
 
-El script inicializa `${BIND_ROOT}/etc/` a partir de la configuración del clon si todavía no existe y sincroniza allí nombres, cabeceras, URLs y CORS desde `.env`. No modifica el repositorio ni sustituye otros ajustes existentes. Repetir si cambian los endpoints. La lista CORS se reemplaza: añadir después cualquier origen de desarrollo adicional. En una instalación activa, detener el stack antes y recrearlo después. El script no configura DNS ni el Forti.
+`configure_public_endpoints.sh` ejecuta primero `deploy/init_configuration.sh`: copia la configuración del clon a `${BIND_ROOT}/etc/` solo donde todavía no exista. No hace falta ejecutarlo por separado. Después sincroniza allí nombres, cabeceras, URLs y CORS desde `.env`. `fix_permissions.sh` también llama a la inicialización antes de preparar los permisos, conservando la configuración existente. No modifica el repositorio ni sustituye otros ajustes existentes. Repetir si cambian los endpoints. La lista CORS se reemplaza: añadir después cualquier origen de desarrollo adicional. En una instalación activa, detener el stack antes y recrearlo después.
 
 ## Certificados y TLS
 
@@ -346,25 +345,12 @@ podman compose config >/dev/null \
   && echo "Compose OK"
 ```
 
-Comprueba también posibles errores de formato:
-
-```bash
-git diff --check
-```
-
 Construye las imágenes locales:
 
 ```bash
 podman compose build
 ```
 
-También pueden construirse individualmente:
-
-```bash
-podman compose build beaconprod
-podman compose build admin-ui
-podman compose build template-ui
-```
 
 Arranca el stack:
 
@@ -394,8 +380,6 @@ Los nombres concretos se obtienen de `.env`.
 
 ## Gestión de usuarios administrativos
 
-Los usuarios administrativos se gestionan de forma independiente en Admin UI y MongoDB.
-
 Antes de utilizar los comandos de esta sección, carga las variables del despliegue:
 
 ```bash
@@ -406,39 +390,7 @@ set +a
 
 ### Admin UI
 
-Antes de usar el Admin UI, genera una `SECRET_KEY` propia para esta instalación:
-
-```bash
-openssl rand -base64 48
-```
-
-Copia el resultado en `.env`, sin comillas ni espacios:
-
-```dotenv
-SECRET_KEY=<clave-generada>
-SQL_DATABASE=/data/db.sqlite3
-```
-
-Django usa esta clave para firmar sesiones y formularios. No está asociada a ningún usuario ni hay que introducirla al iniciar sesión. Si se deja vacía, el contenedor arranca, pero el inicio de sesión desde el navegador falla con un error 500.
-
-Tras editar `.env`, recrea el contenedor para que reciba la variable:
-
-```bash
-set -a
-source .env
-set +a
-
-podman stop "${ADMIN_UI_CONTAINER}"
-podman rm "${ADMIN_UI_CONTAINER}"
-podman-compose up -d "${ADMIN_UI_CONTAINER}"
-```
-
-Para comprobar que la clave ha llegado al contenedor sin mostrar su valor (debe devolver un número mayor que 0):
-
-```bash
-podman exec "${ADMIN_UI_CONTAINER}" \
-  python -c 'import os; print(len(os.getenv("SECRET_KEY") or ""))'
-```
+El usuario administrador se crea por separado y se guarda en la base de datos persistente de Admin UI (`${BIND_ROOT}/runtime/admin-ui/db.sqlite3`). Solo es necesario crearlo una vez.
 
 Para crear un superusuario de Django:
 
@@ -454,59 +406,6 @@ Los usuarios existentes pueden consultarse desde el panel de administración:
 ```text
 ${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/admin-ui/admin/
 ```
-
-### MongoDB
-
-El usuario administrador inicial de MongoDB se configura en `.env`:
-
-```dotenv
-MONGO_ROOT_USERNAME=root
-MONGO_ROOT_PASSWORD=<contraseña-segura>
-```
-
-Estas variables solo crean el usuario cuando se inicializa una base de datos vacía. Modificarlas después no actualiza las credenciales almacenadas en una instalación existente.
-
-Para acceder a la consola administrativa:
-
-```bash
-podman exec -it "${MONGO_CONTAINER}" \
-  mongosh \
-  -u "${MONGO_ROOT_USERNAME}" \
-  -p \
-  --authenticationDatabase "${MONGO_AUTH_SOURCE}"
-```
-
-El parámetro `-p` solicita la contraseña de forma interactiva y evita incluirla directamente en el historial de la terminal.
-
-Para cambiar la contraseña para que coincida con `MONGO_ROOT_PASSWORD` definida en `.env`, ejecutar:
-
-```mongosh
-use admin
-db.changeUserPassword("root", passwordPrompt())
-```
-
-`passwordPrompt()` pide la nueva contraseña de forma interactiva. Así no queda escrita en el historial de `mongosh`, que se guarda dentro del contenedor.
-
-El cambio se aplica automáticamente sin reiniciar el contenedor.
-
-### Mongo Express
-
-Mongo Express no mantiene usuarios propios. Su acceso web utiliza autenticación básica configurada mediante variables de entorno.
-
-```dotenv
-MONGO_EXPRESS_USERNAME=<usuario>
-MONGO_EXPRESS_PASSWORD=<contraseña-segura>
-```
-
-Para comprobar el acceso:
-
-```bash
-curl -s -u "${MONGO_EXPRESS_USERNAME}:${MONGO_EXPRESS_PASSWORD}" \
-  -o /dev/null -w "HTTP %{http_code}\n" \
-  "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/mongo-express/"
-```
-
-No deben utilizarse las credenciales predeterminadas.
 
 ## Comprobaciones posteriores
 
@@ -589,23 +488,21 @@ Comprueba también desde la interfaz que es posible guardar una configuración.
 
 ### Mongo Express
 
-Sin autenticación:
+El acceso web utiliza las credenciales `MONGO_EXPRESS_USERNAME` y `MONGO_EXPRESS_PASSWORD` de `.env`.
+
+Sin autenticación debe devolver HTTP 401:
 
 ```bash
 curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://beaconaf-isciiiciber.isciiides.es:8443/mongo-express/
+  "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/mongo-express/"
 ```
 
-Resultado esperado:
+Con autenticación debe devolver HTTP 200 (`curl` solicita la contraseña):
 
-```text
-HTTP 401
-```
-
-Con las credenciales configuradas debe devolver:
-
-```text
-HTTP 200
+```bash
+curl -s -u "${MONGO_EXPRESS_USERNAME}" \
+  -o /dev/null -w "HTTP %{http_code}\n" \
+  "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/mongo-express/"
 ```
 
 ### Migraciones de Admin UI
@@ -865,6 +762,48 @@ podman unshare getfacl \
 ```
 
 ## Operaciones útiles
+
+Para los comandos que utilizan variables del despliegue, carga primero `.env` desde el clon de instalación:
+
+```bash
+set -a
+source .env
+set +a
+```
+
+### Acceder a MongoDB y gestionar su contraseña
+
+El usuario administrador inicial de MongoDB se configura en `.env`:
+
+```dotenv
+MONGO_ROOT_USERNAME=root
+MONGO_ROOT_PASSWORD=<contraseña-segura>
+```
+
+Estas variables solo crean el usuario cuando se inicializa una base de datos vacía. Modificarlas después no actualiza las credenciales almacenadas en una instalación existente.
+
+Para acceder a la consola administrativa:
+
+```bash
+podman exec -it "${MONGO_CONTAINER}" \
+  mongosh \
+  -u "${MONGO_ROOT_USERNAME}" \
+  -p \
+  --authenticationDatabase "${MONGO_AUTH_SOURCE}"
+```
+
+El parámetro `-p` solicita la contraseña de forma interactiva y evita incluirla directamente en el historial de la terminal.
+
+Para cambiar la contraseña para que coincida con `MONGO_ROOT_PASSWORD` definida en `.env`, ejecutar:
+
+```mongosh
+use admin
+db.changeUserPassword("root", passwordPrompt())
+```
+
+`passwordPrompt()` pide la nueva contraseña de forma interactiva. Así no queda escrita en el historial de `mongosh`, que se guarda dentro del contenedor.
+
+El cambio se aplica automáticamente sin reiniciar el contenedor.
 
 ### Ver estado
 
