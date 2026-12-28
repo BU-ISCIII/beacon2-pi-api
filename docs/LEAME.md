@@ -10,8 +10,6 @@ El stack incluye:
 - Admin UI.
 - MongoDB.
 - Mongo Express.
-- Keycloak.
-- PostgreSQL para Keycloak.
 - Template UI.
 - Apache HTTP Server como reverse proxy.
 
@@ -92,12 +90,12 @@ Los datos persistentes se almacenan fuera del repositorio:
 ```text
 ${BIND_ROOT}/
 ├── etc/
-│   └── certs/
+│   ├── beacon/          # configuración compartida por API y Admin UI
+│   ├── conf/            # configuración de Apache
+│   └── template-ui/     # configuración y recursos de Template UI
 └── runtime/
-    ├── admin-ui/
-    │   └── db.sqlite3
-    └── postgres/
-        └── data/
+    └── admin-ui/
+        └── db.sqlite3
 ```
 
 Los datos de MongoDB van en `${MONGO_BIND_ROOT}`, que puede ser igual que `${BIND_ROOT}` o apuntar a otro disco:
@@ -117,9 +115,8 @@ Los logs se almacenan en:
 ${APP_LOG_DIR}/
 ├── beacon/
 │   └── beacon.log      # la API lo rota a medianoche y conserva 7 ficheros
-├── mongo/
+├── mongodb/
 │   └── mongod.log
-├── postgres/
 └── apache/
 ```
 
@@ -223,8 +220,6 @@ nano .env
 - puertos publicados;
 - hostnames públicos;
 - credenciales de MongoDB;
-- credenciales de PostgreSQL;
-- credenciales administrativas de Keycloak;
 - `SECRET_KEY` de Django;
 - UIDs y GIDs internos de los servicios.
 
@@ -240,53 +235,50 @@ diff -u .env.example .env
 
 No copies directamente `.env.example` sobre una configuración existente.
 
-## Certificados y TLS
+Sustituye todos los `CHANGE_ME` y revisa estos valores también para una estación de trabajo o preproducción:
 
-En este despliegue **el tráfico interno entre contenedores va en claro**:
+| Variables | Acción |
+| --- | --- |
+| `MONGO_ROOT_PASSWORD` | Sustituir los placeholders por secretos independientes. |
+| `SECRET_KEY` | Generar un secreto de Django y conservarlo entre recreaciones. |
+| `MONGO_EXPRESS_USERNAME`, `MONGO_EXPRESS_PASSWORD` | Configurar explícitamente; la plantilla los deja vacíos. |
+| `MONGO_BIND_ROOT` | Usar un directorio en un disco con al menos 500 GB disponibles; reservar 1 TB o más según el volumen de datos previsto. Puede coincidir con `BIND_ROOT` si ese sistema de archivos dispone de espacio suficiente. |
+| `PUBLIC_HOST`, `API_PUBLIC_HOST` | Dos nombres distintos que resuelvan al servidor donde se despliega. Los nombres institucionales de la plantilla no se adaptan automáticamente a preproducción. |
+| `PUBLIC_SCHEME`, `PUBLIC_PORT` | Esquema y puerto vistos por el navegador. Actualmente Apache sirve HTTP, incluso en el puerto 8443. Cambiar a `https` no configura TLS. |
+| Puertos publicados | Comprobar que no estén ocupados por otras aplicaciones. |
 
-- Beacon API sirve HTTP en el puerto 5050. Esta versión del código no implementa TLS: `beacon/__main__.py` levanta el `TCPSite` sin `ssl_context`, y las variables `beacon_server_crt` y `beacon_server_key` de `beacon/conf/conf.py` no las lee nadie.
-- MongoDB no utiliza TLS. La sección `net.tls` de `mongod.conf` está comentada.
-- Apache habla con Beacon mediante `ProxyPass http://beaconprod:5050/api`.
-
-Por eso `beaconprod` ya no monta `${BIND_ROOT}/etc/certs/beacon_server.crt` ni `beacon_server.key`.
-
-### `uri` y `allowed_uris`
-
-La API compara la URL de cada petición con `uri` + `uri_subpath` de `beacon/conf/conf.py`. Apache usa `ProxyPreserveHost On`, así que la API recibe las peticiones con el nombre público (`beaconaf-isciiiciber.isciiides.es:8443` o `apibeacon-isciiiciber.isciiides.es:8443`), no con `beaconprod:5050`.
-
-Desde la v2.3.x, si la URL no coincide con `uri`, la API solo la acepta si está en `allowed_uris`; si no, responde **HTTP 400** (antes solo dejaba un warning en el log). Por eso `conf.py` debe tener las dos URLs públicas, con el `/api` final:
-
-```python
-uri = 'http://beaconprod:5050'
-uri_subpath = '/api'
-allowed_uris = ['http://beaconaf-isciiiciber.isciiides.es:8443/api', 'http://apibeacon-isciiiciber.isciiides.es:8443/api']
-```
-
-- Si se añade otro nombre público o se pasa a HTTPS, hay que añadirlo aquí con el esquema y el puerto exactos.
-
-### Polyfill de `crypto.randomUUID` en Template UI (temporal)
-
-Los botones **AF** y **Details** de Template UI llaman a `crypto.randomUUID()`. El navegador solo ofrece esa función en un contexto seguro (HTTPS o `localhost`). Con la UI servida por `http://` en el puerto 8443, los botones fallan.
-
-Mientras no haya HTTPS, se resuelve con dos piezas:
-
-- `template-ui/config/randomuuid-polyfill.js`: define `crypto.randomUUID()` con `crypto.getRandomValues()` cuando el navegador no la ofrece. Si la función ya existe, no hace nada.
-- Dos líneas en el vhost de la UI de `conf/beacon_apache_reverse_proxy.conf`, que insertan el script en el `<head>` de cada página HTML (usa `mod_substitute`):
-
-```apache
-AddOutputFilterByType SUBSTITUTE text/html
-Substitute "s#<head>#<head><script src='/config/randomuuid-polyfill.js'></script>#i"
-```
-
-Comprobar que Apache inserta el script:
+Para generar `SECRET_KEY` sin instalar Django en el host:
 
 ```bash
-curl -s http://beaconaf-isciiiciber.isciiides.es:8443/ | grep -o "randomuuid-polyfill"
+python3 -c 'import secrets; print(secrets.token_urlsafe(64))'
 ```
 
-**Cuando se active HTTPS**, hay que quitar las dos líneas del vhost y el fichero `randomuuid-polyfill.js`, y recrear `apache-beacon`.
+Copiar la salida en `SECRET_KEY` de `.env` y conservarla entre recreaciones. No generar una clave nueva en cada arranque.
 
-**Pendiente:** certificados institucionales y terminación TLS en Apache para acceso exterior.
+### Sincronizar Apache, Beacon y Template UI
+
+Después de rellenar `.env`, ejecutar desde el clon de instalación (requiere Python 3):
+
+```bash
+bash deploy/configure_public_endpoints.sh
+```
+
+El script inicializa `${BIND_ROOT}/etc/` a partir de la configuración del clon si todavía no existe y sincroniza allí nombres, cabeceras, URLs y CORS desde `.env`. No modifica el repositorio ni sustituye otros ajustes existentes. Repetir si cambian los endpoints. La lista CORS se reemplaza: añadir después cualquier origen de desarrollo adicional. En una instalación activa, detener el stack antes y recrearlo después. El script no configura DNS ni el Forti.
+
+## Certificados y TLS
+
+Apache y Beacon sirven HTTP dentro de la VM. El esquema público depende de cómo se accede a cada entorno:
+
+| `.env` | Equipo local: HTTP directo | VM pre/pro: HTTPS terminado en Forti |
+| --- | --- | --- |
+| `PUBLIC_SCHEME` | `http` | `https` |
+| `PUBLIC_PORT` | `8443` | `443` (confirmar con sistemas) |
+| `APACHE_PORT` | `8443` | Puerto HTTP de destino en la VM, por ejemplo `8443` |
+| `PUBLIC_HOST`, `API_PUBLIC_HOST` | Nombres que resuelvan al equipo | DNS públicos asignados por sistemas |
+
+`PUBLIC_SCHEME` y `PUBLIC_PORT` corresponden a la URL del navegador; `APACHE_PORT` es el puerto HTTP de la VM. En local, usar HTTP y el mismo puerto en ambos. En pre/pro, sistemas configura los certificados y la terminación HTTPS en el Forti, que reenvía por HTTP a Apache conservando el `Host` público. Confirmar con sistemas los puertos de cada VM y restringir el acceso HTTP a los proxies autorizados.
+
+Tras rellenar `.env`, ejecutar `bash deploy/configure_public_endpoints.sh`: sincroniza las URLs y cabeceras necesarias. No se requieren certificados ni cambios manuales de TLS en Beacon o Apache para este esquema.
 
 ## Preparar permisos y SELinux
 
@@ -306,7 +298,6 @@ El script:
 - comprueba que los contenedores estén detenidos;
 - crea las rutas persistentes necesarias;
 - configura los datos de MongoDB;
-- configura los datos de PostgreSQL;
 - configura la base SQLite de Admin UI;
 - prepara los logs;
 - configura los certificados;
@@ -314,18 +305,9 @@ El script:
 - elimina niveles MCS privados residuales;
 - aplica ACL para que Admin UI pueda modificar la configuración de Beacon.
 
-Admin UI necesita acceso de escritura sobre:
+La configuración editable vive en `${BIND_ROOT}/etc/beacon/`, compartida por API (solo lectura) y Admin UI (escritura). Incluye `conf/conf.py`, la conexión MongoDB, datasets, permisos, proveedores de identidad y configuración de entry types. El código del repositorio se monta en Admin UI en modo de solo lectura.
 
-```text
-beacon/conf/conf.py
-beacon/conf/datasets/
-beacon/connections/mongo/conf.py
-beacon/permissions/datasets/
-beacon/auth/idp_providers/
-beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types/
-```
-
-El ownership del código se mantiene en el usuario del host. El acceso del UID interno de Admin UI se concede mediante ACL.
+La inicialización conserva las configuraciones existentes. En una instalación previa, ejecutarla con el stack detenido y los ajustes locales todavía presentes en el clon; así se copian también los cambios guardados por Admin UI. No restaurar primero las plantillas de Git. Los arranques posteriores utilizan la copia persistente.
 
 Ejecuta, con el stack bajado (`podman compose down`):
 
@@ -342,16 +324,7 @@ El script se detendrá si detecta algún contenedor del stack activo.
 
 Al finalizar muestra los modos y propietarios efectivos de las rutas principales.
 
-**Importante:** las ACL se pierden al reemplazar un fichero. `sed -i`, `git checkout`, `git switch` y la mayoría de editores no modifican el fichero en su sitio: escriben uno nuevo y lo renombran encima, y la ACL se va con el original. Tras editar a mano cualquiera de las rutas anteriores, reejecuta el script o restaura la ACL del fichero concreto:
-
-```bash
-set -a
-source .env
-set +a
-
-podman unshare setfacl -m "u:${ADMIN_UI_UID}:rw" \
-  "${APP_ROOT}/beacon/conf/conf.py"
-```
+Las ACL se aplican sobre la configuración persistente, no sobre Git. Actualizar el código no requiere restaurarlas. Si se sustituyen manualmente ficheros persistentes o se restaura un backup, volver a ejecutar `fix_permissions.sh` con los servicios afectados detenidos. Tras sustituir un fichero montado individualmente, recrear los contenedores para que vean la nueva copia.
 
 ## Construir y arrancar el stack
 
@@ -400,8 +373,6 @@ Deben aparecer:
 ```text
 beaconprod
 admin-ui
-idp
-idp-db
 mongoprod
 mongo-express
 template-ui
@@ -412,7 +383,7 @@ Los nombres concretos se obtienen de `.env`.
 
 ## Gestión de usuarios administrativos
 
-Los usuarios administrativos se gestionan de forma independiente en Admin UI, Keycloak y MongoDB.
+Los usuarios administrativos se gestionan de forma independiente en Admin UI y MongoDB.
 
 Antes de utilizar los comandos de esta sección, carga las variables del despliegue:
 
@@ -473,25 +444,6 @@ Los usuarios existentes pueden consultarse desde el panel de administración:
 ${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/admin-ui/admin/
 ```
 
-### Keycloak
-
-El administrador inicial de Keycloak se define en `.env` antes del primer arranque:
-
-```.env
-KEYCLOAK_ADMIN=admin
-KEYCLOAK_ADMIN_PASSWORD=<contraseña-segura>
-```
-
-Estas variables crean el administrador únicamente durante la inicialización. Si PostgreSQL ya contiene una instalación de Keycloak, modificar sus valores en `.env` no cambia automáticamente la contraseña del usuario existente.
-
-Los usuarios adicionales, sus contraseñas y sus roles deben gestionarse desde la consola de administración:
-
-```text
-${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}${KEYCLOAK_RELATIVE_PATH}/admin/
-```
-
-Para conceder permisos administrativos, asigna al usuario los roles correspondientes desde la sección **Role mapping** de Keycloak.
-
 ### MongoDB
 
 El usuario administrador inicial de MongoDB se configura en `.env`:
@@ -509,7 +461,7 @@ Para acceder a la consola administrativa:
 podman exec -it "${MONGO_CONTAINER}" \
   mongosh \
   -u "${MONGO_ROOT_USERNAME}" \
-  -p \  
+  -p \
   --authenticationDatabase "${MONGO_AUTH_SOURCE}"
 ```
 
@@ -564,13 +516,12 @@ chmod +x deploy/check_endpoints.sh
 ./deploy/check_endpoints.sh
 ```
 
-El script comprueba el acceso a Template UI, Beacon API, Keycloak, Admin UI y Mongo Express. Todos los endpoints deben devolver OK.
+El script comprueba el acceso a Template UI, Beacon API, Admin UI y Mongo Express. Todos los endpoints deben devolver OK.
 
 ```text
   OK    Template UI              HTTP 200
   OK    Beacon API (main host)   HTTP 200
   OK    Beacon API (API host)    HTTP 200
-  OK    Keycloak                 HTTP 200
   OK    Admin UI                 HTTP 302
   OK    Mongo Express            HTTP 200
 ```
@@ -606,19 +557,6 @@ También debe responder desde el hostname principal:
 ```bash
 curl -s -o /dev/null -w "HTTP %{http_code}\n" \
   http://beaconaf-isciiiciber.isciiides.es:8443/api/info
-```
-
-### Keycloak
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://beaconaf-isciiiciber.isciiides.es:8443/auth/
-```
-
-Resultado esperado:
-
-```text
-HTTP 200
 ```
 
 ### Admin UI
@@ -841,14 +779,9 @@ Guarda la configuración local:
 
 ```bash
 cp .env "${BACKUP_DIR}/env"
-cp conf/beacon_apache_reverse_proxy.conf \
-  "${BACKUP_DIR}/beacon_apache_reverse_proxy.conf"
-cp beacon/conf/conf.py "${BACKUP_DIR}/conf.py"
-cp beacon/connections/mongo/conf.py \
-  "${BACKUP_DIR}/mongo_conf.py"
 ```
 
-`beacon/conf/conf.py` es configuración local editable desde Admin UI: cada guardado reescribe el fichero.
+La configuración editable está en `${BIND_ROOT}/etc/` y queda incluida en el siguiente backup, junto con los datos persistentes.
 
 Guarda los datos persistentes:
 
@@ -1044,7 +977,7 @@ source .env
 set +a
 
 podman unshare getfacl \
-  "${APP_ROOT}/beacon/conf/conf.py"
+  "${BIND_ROOT}/etc/beacon/conf/conf.py"
 ```
 
 ## Operaciones útiles
@@ -1068,7 +1001,6 @@ podman compose logs --tail 200
 podman compose logs --tail 200 beaconprod
 podman compose logs --tail 200 admin-ui
 podman compose logs --tail 200 db
-podman compose logs --tail 200 idp
 podman compose logs --tail 200 apache-beacon
 ```
 
@@ -1123,7 +1055,6 @@ podman compose up -d <servicio>
 Servicios admitidos:
 
 - `db`(mongodb)
-- `idp-db` (postgresql)
 - `admin-ui`
 - `beaconprod`
 - `apache-beacon`
@@ -1179,24 +1110,6 @@ podman compose down
 podman compose up -d db
 
 podman logs mongoprod 2>&1 | tail -100
-```
-
-### PostgreSQL no puede modificar sus datos
-
-El servicio `idp-db` no debe declarar:
-
-```yaml
-user: "999:999"
-```
-
-Su entrypoint necesita arrancar como root del namespace.
-
-Después de corregir Compose:
-
-```bash
-podman compose down
-./deploy/fix_permissions.sh
-podman compose up -d idp-db idp
 ```
 
 ### Apache devuelve `502 Bad Gateway`
