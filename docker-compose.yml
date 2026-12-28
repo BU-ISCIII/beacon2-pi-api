@@ -138,7 +138,7 @@ services:
       - mongo-express
       - admin-ui
     ports:
-      - "${PUBLIC_PORT}:8080"
+      - "${APACHE_PORT:-8443}:8080"
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
