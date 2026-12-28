@@ -174,7 +174,7 @@ En `dcontainers00` se utiliza:
 cd /opt/containers_apps/beacon
 
 git clone \
-  https://github.com/BU-ISCIII/beacon2-pi-api.git
+  https://gitlab.isciii.es/bu-isciii/beacon2-pi-api.git
 
 cd beacon2-pi-api
 ```
@@ -187,16 +187,17 @@ Entra en el repositorio con el mismo usuario que ejecuta Podman:
 cd /opt/containers_apps/beacon/beacon2-pi-api
 
 git status
-git fetch --all --prune
+git remote get-url origin
 ```
 
-No actualices el código mientras existan cambios locales sin revisar.
+No actualices el código mientras existan cambios locales sin revisar. Comprueba que `origin` apunta al repositorio institucional de GitLab antes de continuar.
 
 Para actualizar una rama ya configurada:
 
 ```bash
-git checkout main
-git pull --ff-only
+git fetch origin --prune
+git checkout master
+git pull --ff-only origin master
 ```
 
 ## Configurar `.env`
