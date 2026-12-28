@@ -47,6 +47,6 @@ if [[ "${failed}" -eq 0 ]]; then
     echo "All endpoints responding."
 else
     echo "Some endpoints failed. Check the logs:"
-    echo "  make logs"
+    echo "  podman compose logs --tail 100"
     exit 1
 fi
