@@ -25,10 +25,10 @@ La ingesta de datasets y variantes se realiza mediante [`impact-tools`](https://
 - [Certificados y TLS](#certificados-y-tls)
 - [Backup antes de actualizar](#backup-antes-de-actualizar)
 - [Preparar permisos y SELinux](#preparar-permisos-y-selinux)
+- [Rotación de logs de MongoDB](#rotación-de-logs-de-mongodb)
 - [Construir y arrancar el stack](#construir-y-arrancar-el-stack)
 - [Gestión de usuarios administrativos](#gestión-de-usuarios-administrativos)
 - [Comprobaciones posteriores](#comprobaciones-posteriores)
-- [Rotación de logs de MongoDB](#rotación-de-logs-de-MongoDB)
 - [Backup antes de actualizar](#backup-antes-de-actualizar)
 - [Actualizar el despliegue](#actualizar-el-despliegue)
 - [Rollback](#rollback)
@@ -325,6 +325,18 @@ Al finalizar muestra los modos y propietarios efectivos de las rutas principales
 
 Las ACL se aplican sobre la configuración persistente, no sobre Git. Actualizar el código no requiere restaurarlas. Si se sustituyen manualmente ficheros persistentes o se restaura un backup, volver a ejecutar `fix_permissions.sh` con los servicios afectados detenidos. Tras sustituir un fichero montado individualmente, recrear los contenedores para que vean la nueva copia.
 
+## Rotación de logs de MongoDB
+
+Ejecutar una vez con el usuario de Podman, sin `sudo`:
+
+```bash
+bash deploy/setup_logrotate.sh
+```
+
+Lee `APP_LOG_DIR` de `.env`, crea la configuración de logrotate y activa un timer de usuario que revisa el log cada hora, rota a partir de 100 MB y conserva siete históricos. Usa el namespace de Podman para acceder al fichero de MongoDB y `copytruncate` para conservar el bind mount; durante la rotación puede perderse alguna línea. Se puede repetir para actualizar la ruta.
+
+Requiere `logrotate` y lingering habilitado; si falta alguno, el script indica qué solicitar a sistemas.
+
 ## Construir y arrancar el stack
 
 Valida primero la configuración de Compose:
@@ -620,133 +632,6 @@ podman exec mongoprod \
   -p "${MONGO_ROOT_PASSWORD}" \
   --authenticationDatabase "${MONGO_AUTH_SOURCE}" \
   --eval 'db.adminCommand({ping: 1})'
-```
-
-## Rotación de logs de MongoDB
-
-MongoDB escribe su log dentro del contenedor `mongoprod` en `/var/log/mongodb/mongod.log` (definido en `beacon/connections/mongo/mongod.conf`). Ese fichero está montado como bind mount, por lo que en el host corresponde a:
-
-```text
-${APP_LOG_DIR}/mongodb/mongod.log
-# p. ej. /var/log/local/beacon/apps/mongodb/mongod.log
-```
-
-Sin rotación, `mongod.log` crece de forma indefinida y puede llegar a llenar la partición `/var/log`. La rotación se gestiona con `logrotate` ejecutado por `systemd --user`, sin privilegios de administrador, en coherencia con el despliegue rootless.
-
-### Requisito: lingering
-
-Para que los timers de usuario se ejecuten aunque no haya una sesión iniciada, el usuario que ejecuta Podman debe tener habilitado *lingering*:
-
-```bash
-loginctl show-user "$USER" -p Linger
-```
-
-Debe devolver `Linger=yes`. Si devuelve `Linger=no`, solicita a sistemas que lo habilite (requiere privilegios):
-
-```bash
-loginctl enable-linger <usuario>
-```
-
-### Configuración de logrotate
-
-Se almacena en el directorio de configuración del usuario, en `~/.config/logrotate/beacon-mongo.conf`:
-
-```text
-/var/log/local/beacon/apps/mongo/mongod.log {
-    size 100M
-    rotate 7
-    compress
-    delaycompress
-    missingok
-    notifempty
-    dateext
-    dateformat -%Y%m%d-%H%M
-    postrotate
-        /usr/bin/podman container exists mongoprod && /usr/bin/podman kill --signal SIGUSR1 mongoprod || true
-    endscript
-}
-```
-
-- `size 100M`: rota cuando el fichero alcanza 100 MB.
-- `rotate 7`: conserva las 7 últimas rotaciones.
-- `compress` + `delaycompress`: comprime los históricos, dejando el último rotado sin comprimir hasta la siguiente vuelta.
-- `missingok` + `notifempty`: no falla si el log no existe o está vacío.
-- `dateext` + `dateformat`: añade fecha/hora al nombre del fichero rotado para trazabilidad (por ejemplo, `mongod.log-20260821-1200`).
-- `postrotate`: envía `SIGUSR1` al contenedor `mongoprod` tras rotar (ver más abajo).
-
-El fichero de estado lo genera el propio `logrotate` junto a la configuración: `~/.config/logrotate/beacon-mongo.state`.
-
-### Servicio y timer de usuario
-
-`~/.config/systemd/user/beacon-mongo-logrotate.service`:
-
-```ini
-[Unit]
-Description=Rotate Beacon MongoDB logs
-
-[Service]
-Type=oneshot
-ExecStart=/usr/sbin/logrotate -s %h/.config/logrotate/beacon-mongo.state %h/.config/logrotate/beacon-mongo.conf
-```
-
-Es `oneshot` porque `logrotate` se ejecuta, comprueba/rota y termina.
-
-`~/.config/systemd/user/beacon-mongo-logrotate.timer`:
-
-```ini
-[Unit]
-Description=Check Beacon MongoDB log rotation hourly
-
-[Timer]
-OnCalendar=hourly
-Persistent=true
-Unit=beacon-mongo-logrotate.service
-
-[Install]
-WantedBy=timers.target
-```
-
-El timer comprueba **cada hora** el estado del log; solo se rota cuando supera los 100 MB (`size 100M`). `Persistent=true` permite recuperar ejecuciones perdidas mientras el user manager no estuvo disponible.
-
-### Activación
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now beacon-mongo-logrotate.timer
-
-systemctl --user status beacon-mongo-logrotate.timer
-systemctl --user list-timers beacon-mongo-logrotate.timer
-```
-
-El timer debe quedar `enabled` y `active (waiting)`, con una próxima ejecución programada sobre `beacon-mongo-logrotate.service`.
-
-### Por qué se envía `SIGUSR1` tras la rotación
-
-`logrotate` renombra el fichero, pero el proceso `mongod` mantiene abierto el descriptor del fichero antiguo y seguiría escribiendo en él. Para que reabra el log recién creado, `postrotate` le envía `SIGUSR1`. MongoDB reabre su fichero al recibir esa señal porque `mongod.conf` declara:
-
-```yaml
-systemLog:
-  destination: file
-  path: /var/log/mongodb/mongod.log
-  logAppend: true
-  logRotate: reopen
-```
-
-Con `logRotate: reopen`, MongoDB no crea un fichero nuevo por su cuenta: reabre la ruta configurada, que es la que `logrotate` acaba de dejar disponible tras rotar.
-
-### Comprobar la rotación
-
-```bash
-# Validar la configuración sin realizar cambios
-/usr/sbin/logrotate -d \
-  -s ~/.config/logrotate/beacon-mongo.state \
-  ~/.config/logrotate/beacon-mongo.conf
-
-# Consultar logs rotados
-ls -lh /var/log/local/beacon/apps/mongo/mongod.log*
-
-# Ver ejecuciones del servicio
-journalctl --user -u beacon-mongo-logrotate.service
 ```
 
 ## Backup antes de actualizar
