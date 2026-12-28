@@ -22,14 +22,15 @@ services:
       database_cafile: ""
     volumes:
       - ${APP_LOG_DIR}/beacon:/beacon/logs/log_files
-      - ${APP_ROOT}/beacon/conf/conf.py:/beacon/conf/conf.py
-      - ${APP_ROOT}/beacon/conf/conf_default.py:/beacon/conf/conf_default.py
-      - ${APP_ROOT}/beacon/connections/mongo/conf.py:/beacon/connections/mongo/conf.py
-      - ${APP_ROOT}/beacon/permissions:/beacon/permissions
-      - ${APP_ROOT}/beacon/conf/datasets:/beacon/conf/datasets
-      - ${APP_ROOT}/beacon/auth/idp_providers:/beacon/auth/idp_providers
-      - ${APP_ROOT}/beacon/models:/beacon/models
-      - ${APP_ROOT}/beacon/conf/models:/beacon/conf/models
+      - ${BIND_ROOT}/etc/beacon/conf/conf.py:/beacon/conf/conf.py:ro
+      - ${APP_ROOT}/beacon/conf/conf_default.py:/beacon/conf/conf_default.py:ro
+      - ${BIND_ROOT}/etc/beacon/connections/mongo/conf.py:/beacon/connections/mongo/conf.py:ro
+      - ${BIND_ROOT}/etc/beacon/permissions/datasets:/beacon/permissions/datasets:ro
+      - ${BIND_ROOT}/etc/beacon/conf/datasets:/beacon/conf/datasets:ro
+      - ${BIND_ROOT}/etc/beacon/auth/idp_providers:/beacon/auth/idp_providers:ro
+      - ${APP_ROOT}/beacon/models:/beacon/models:ro
+      - ${BIND_ROOT}/etc/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types:/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types:ro
+      - ${BIND_ROOT}/etc/beacon/conf/models:/beacon/conf/models:ro
     networks:
       - pub
 
@@ -43,9 +44,16 @@ services:
       - "${ADMIN_UI_PORT}:3001"
     entrypoint: ['bash','/home/app/web/start.sh']
     volumes:
-      - ${APP_ROOT}/beacon:/home/app/web/beacon
+      - ${APP_ROOT}/beacon:/home/app/web/beacon:ro
       - ${APP_ROOT}/adminui:/home/app/web
       - ${BIND_ROOT}/runtime/admin-ui:/data
+      - ${BIND_ROOT}/etc/beacon/conf/conf.py:/home/app/web/beacon/conf/conf.py
+      - ${BIND_ROOT}/etc/beacon/connections/mongo/conf.py:/home/app/web/beacon/connections/mongo/conf.py
+      - ${BIND_ROOT}/etc/beacon/permissions/datasets:/home/app/web/beacon/permissions/datasets
+      - ${BIND_ROOT}/etc/beacon/conf/datasets:/home/app/web/beacon/conf/datasets
+      - ${BIND_ROOT}/etc/beacon/auth/idp_providers:/home/app/web/beacon/auth/idp_providers
+      - ${BIND_ROOT}/etc/beacon/conf/models:/home/app/web/beacon/conf/models
+      - ${BIND_ROOT}/etc/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types:/home/app/web/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types
     environment:
       SECRET_KEY: "${SECRET_KEY}"
       SQL_DATABASE: "${SQL_DATABASE}"
@@ -116,7 +124,7 @@ services:
     ports:
       - "${TEMPLATE_UI_PORT}:80"
     volumes:
-      - ${APP_ROOT}/template-ui/config:/usr/share/nginx/html/config:ro
+      - ${BIND_ROOT}/etc/template-ui/config:/usr/share/nginx/html/config:ro
     networks:
       - pub
 
@@ -134,7 +142,7 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
-      - ${APP_ROOT}/conf/beacon_apache_reverse_proxy.conf:/etc/httpd/conf.d/beacon.conf:ro
+      - ${BIND_ROOT}/etc/conf/beacon_apache_reverse_proxy.conf:/etc/httpd/conf.d/beacon.conf:ro
       - ${APP_LOG_DIR}/apache:/var/log/httpd
     networks:
       - pub

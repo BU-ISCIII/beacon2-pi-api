@@ -106,6 +106,8 @@ if [[ -n "${running_containers}" ]]; then
     exit 1
 fi
 
+bash "${ROOT_DIR}/deploy/init_configuration.sh"
+CONFIG_ROOT="${BIND_ROOT}/etc"
 MONGO_ROOT="${MONGO_BIND_ROOT}/runtime/mongo"
 ADMIN_UI_DATA="${BIND_ROOT}/runtime/admin-ui"
 CERTS_DIR="${BIND_ROOT}/etc/certs"
@@ -169,11 +171,17 @@ if want admin-ui; then
         exit 1
     fi
 
+    podman unshare find "${CONFIG_ROOT}/beacon" -type d -exec \
+        setfacl -m "u:${ADMIN_UI_UID}:rX" {} +
+
     admin_ui_writable_paths=(
-        "${APP_ROOT}/beacon/conf/conf.py"
-        "${APP_ROOT}/beacon/connections/mongo/conf.py"
-        "${APP_ROOT}/beacon/auth/idp_providers"
-        "${APP_ROOT}/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types"
+        "${CONFIG_ROOT}/beacon/conf/datasets"
+        "${CONFIG_ROOT}/beacon/conf/models"
+        "${CONFIG_ROOT}/beacon/permissions/datasets"
+        "${CONFIG_ROOT}/beacon/conf/conf.py"
+        "${CONFIG_ROOT}/beacon/connections/mongo/conf.py"
+        "${CONFIG_ROOT}/beacon/auth/idp_providers"
+        "${CONFIG_ROOT}/beacon/models/ga4gh/beacon_v2_default_model/conf/entry_types"
     )
 
     for writable_path in "${admin_ui_writable_paths[@]}"; do
@@ -190,6 +198,16 @@ if want admin-ui; then
             fi
         fi
     done
+fi
+
+if want admin-ui || want beaconprod; then
+    if ! command -v setfacl >/dev/null 2>&1; then
+        echo "ERROR: setfacl no está instalado." >&2
+        exit 1
+    fi
+    podman unshare setfacl -R -m "u:${BEACON_UID}:rX" "${CONFIG_ROOT}/beacon"
+    podman unshare find "${CONFIG_ROOT}/beacon" -type d -exec \
+        setfacl -m "d:u:${BEACON_UID}:rX" {} +
 fi
 
 echo "Ajustando logs..."
@@ -254,8 +272,8 @@ if command -v getenforce >/dev/null 2>&1 &&
         selinux_paths=(
             "${APP_ROOT}/beacon"
             "${APP_ROOT}/adminui"
-            "${APP_ROOT}/conf"
-            "${APP_ROOT}/template-ui"
+            "${CONFIG_ROOT}"
+            "${CONFIG_ROOT}/template-ui"
             "${BIND_ROOT}"
             "${MONGO_ROOT}"
             "${APP_LOG_DIR}"
@@ -272,23 +290,25 @@ if command -v getenforce >/dev/null 2>&1 &&
 
         want admin-ui && selinux_paths+=(
             "${ADMIN_UI_DATA}"
+            "${CONFIG_ROOT}/beacon"
             "${APP_ROOT}/adminui"
             "${APP_ROOT}/beacon"
         )
 
         want beaconprod && selinux_paths+=(
             "${APP_ROOT}/beacon"
+            "${CONFIG_ROOT}/beacon"
             "${APP_LOG_DIR}/beacon"
             "${CERTS_DIR}"
         )
 
         want apache-beacon && selinux_paths+=(
-            "${APP_ROOT}/conf"
+            "${CONFIG_ROOT}"
             "${APP_LOG_DIR}/apache"
         )
 
         want template-ui && selinux_paths+=(
-            "${APP_ROOT}/template-ui"
+            "${CONFIG_ROOT}/template-ui"
         )
 
         # Eliminar duplicados manteniendo el orden.
