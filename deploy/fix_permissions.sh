@@ -119,7 +119,7 @@ if want db; then
         "${MONGO_ROOT}/db" \
         "${MONGO_ROOT}/configdb" \
         "${MONGO_ROOT}/caseLevelData" \
-        "${APP_LOG_DIR}/mongo"
+        "${APP_LOG_DIR}/mongodb"
 
     podman unshare touch "${APP_LOG_DIR}/mongodb/mongod.log"
 fi
