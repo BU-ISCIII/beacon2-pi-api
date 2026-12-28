@@ -1,8 +1,6 @@
-# Instalación y actualización de Beacon AF ISCIII con Podman rootless
+# Instalación de Beacon AF ISCIII con Podman rootless
 
 Esta guía describe el despliegue institucional de Beacon v2 AF de ISCIII-CIBER mediante Podman rootless.
-
-Se utiliza tanto para una instalación nueva como para actualizar o recrear los contenedores conservando los datos persistentes existentes.
 
 El stack incluye:
 
@@ -20,7 +18,7 @@ La ingesta de datasets y variantes se realiza mediante [`impact-tools`](https://
 - [Requisitos](#requisitos)
 - [Estructura de la instalación](#estructura-de-la-instalación)
 - [Preparar directorios del host](#preparar-directorios-del-host)
-- [Obtener o actualizar el código](#obtener-o-actualizar-el-código)
+- [Obtener el código](#obtener-el-código)
 - [Configurar `.env`](#configurar-env)
 - [Certificados y TLS](#certificados-y-tls)
 - [Preparar permisos y SELinux](#preparar-permisos-y-selinux)
@@ -28,9 +26,7 @@ La ingesta de datasets y variantes se realiza mediante [`impact-tools`](https://
 - [Construir y arrancar el stack](#construir-y-arrancar-el-stack)
 - [Gestión de usuarios administrativos](#gestión-de-usuarios-administrativos)
 - [Comprobaciones posteriores](#comprobaciones-posteriores)
-- [Backup antes de actualizar](#backup-antes-de-actualizar)
-- [Actualizar el despliegue](#actualizar-el-despliegue)
-- [Rollback](#rollback)
+- [Backup](#backup)
 - [Reparar permisos](#reparar-permisos)
 - [Operaciones útiles](#operaciones-útiles)
 - [Troubleshooting](#troubleshooting)
@@ -162,9 +158,7 @@ En `dcontainers00` se utiliza:
 /srv/containers/storage/bioinfo
 ```
 
-## Obtener o actualizar el código
-
-### Instalación nueva
+## Obtener el código
 
 ```bash
 cd /opt/containers_apps/beacon
@@ -173,27 +167,6 @@ git clone \
   https://gitlab.isciii.es/bu-isciii/beacon2-pi-api.git
 
 cd beacon2-pi-api
-```
-
-### Instalación existente
-
-Entra en el repositorio con el mismo usuario que ejecuta Podman:
-
-```bash
-cd /opt/containers_apps/beacon/beacon2-pi-api
-
-git status
-git remote get-url origin
-```
-
-No actualices el código mientras existan cambios locales sin revisar. Comprueba que `origin` apunta al repositorio institucional de GitLab antes de continuar.
-
-Para actualizar una rama ya configurada:
-
-```bash
-git fetch origin --prune
-git checkout master
-git pull --ff-only origin master
 ```
 
 ## Configurar `.env`
@@ -409,131 +382,31 @@ ${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/admin-ui/admin/
 
 ## Comprobaciones posteriores
 
-### Estado de los contenedores
+Desde el clon de instalación, copiar el bloque completo (`curl` solicita la contraseña web de Mongo Express):
 
 ```bash
+set -a
+source .env
+set +a
+
 podman compose ps
-```
+bash deploy/check_endpoints.sh
 
-Ningún contenedor debe permanecer en estado `Restarting` o `Exited`.
-
-### Comprobar que todos los endpoints funcionan
-
-Desde la raíz del repositorio, ejecuta:
-
-```bash
-chmod +x deploy/check_endpoints.sh
-./deploy/check_endpoints.sh
-```
-
-El script comprueba el acceso a Template UI, Beacon API, Admin UI y Mongo Express. Todos los endpoints deben devolver OK.
-
-```text
-  OK    Template UI              HTTP 200
-  OK    Beacon API (main host)   HTTP 200
-  OK    Beacon API (API host)    HTTP 200
-  OK    Admin UI                 HTTP 302
-  OK    Mongo Express            HTTP 200
-```
-
-### Template UI
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://beaconaf-isciiiciber.isciiides.es:8443/
-```
-
-Resultado esperado:
-
-```text
-HTTP 200
-```
-
-### Beacon API
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://apibeacon-isciiiciber.isciiides.es:8443/api/info
-```
-
-Resultado esperado:
-
-```text
-HTTP 200
-```
-
-También debe responder desde el hostname principal:
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://beaconaf-isciiiciber.isciiides.es:8443/api/info
-```
-
-### Admin UI
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  http://beaconaf-isciiiciber.isciiides.es:8443/admin-ui/
-```
-
-Puede devolver:
-
-```text
-HTTP 302
-```
-
-si redirige al login.
-
-Comprueba también desde la interfaz que es posible guardar una configuración.
-
-### Mongo Express
-
-El acceso web utiliza las credenciales `MONGO_EXPRESS_USERNAME` y `MONGO_EXPRESS_PASSWORD` de `.env`.
-
-Sin autenticación debe devolver HTTP 401:
-
-```bash
-curl -s -o /dev/null -w "HTTP %{http_code}\n" \
-  "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/mongo-express/"
-```
-
-Con autenticación debe devolver HTTP 200 (`curl` solicita la contraseña):
-
-```bash
 curl -s -u "${MONGO_EXPRESS_USERNAME}" \
-  -o /dev/null -w "HTTP %{http_code}\n" \
+  -o /dev/null -w "Mongo Express con autenticación: HTTP %{http_code}\n" \
   "${PUBLIC_SCHEME}://${PUBLIC_HOST}:${PUBLIC_PORT}/mongo-express/"
-```
 
-### Migraciones de Admin UI
-
-Las migraciones se ejecutan automáticamente al arrancar.
-
-Para comprobarlas manualmente:
-
-```bash
-podman exec admin-ui \
-  python manage.py migrate --skip-checks
-```
-
-No ejecutes `manage.py` desde el host salvo que exista un entorno Python local con Django y todas las dependencias.
-
-### Datos de MongoDB
-
-Comprueba que MongoDB responde:
-
-```bash
-podman exec mongoprod \
-  mongosh --quiet \
-  -u "${MONGO_ROOT_USERNAME}" \
-  -p "${MONGO_ROOT_PASSWORD}" \
-  --authenticationDatabase "${MONGO_AUTH_SOURCE}" \
+podman exec "${MONGO_CONTAINER}" mongosh --quiet \
   --eval 'db.adminCommand({ping: 1})'
 ```
 
-## Backup antes de actualizar
+Los contenedores deben estar activos, todos los endpoints deben marcar `OK`, Mongo Express con autenticación debe devolver HTTP 200 y MongoDB `{ ok: 1 }`. El HTTP 401 de Mongo Express en el script es correcto: comprueba el acceso sin credenciales.
 
-Haz backup antes de cambiar de versión, reconstruir el stack o modificar la configuración persistente.
+Comprobar también desde Admin UI que se puede iniciar sesión y guardar una configuración.
+
+## Backup
+
+Para guardar una copia consistente de la configuración y los datos persistentes:
 
 Carga las variables del despliegue:
 
@@ -597,112 +470,6 @@ Comprueba el backup:
 
 ```bash
 ls -lh "${BACKUP_DIR}"
-```
-
-## Actualizar el despliegue
-
-Guarda primero un backup siguiendo la sección anterior.
-
-Actualiza el código:
-
-```bash
-cd /opt/containers_apps/beacon/beacon2-pi-api
-
-git fetch --all --prune
-git checkout main
-git pull --ff-only
-```
-
-Revisa si existen variables nuevas:
-
-```bash
-diff -u .env.example .env
-```
-
-Con los contenedores detenidos, reaplica permisos:
-
-```bash
-./deploy/fix_permissions.sh
-```
-
-Reconstruye las imágenes:
-
-```bash
-podman compose build
-```
-
-Arranca:
-
-```bash
-podman compose up -d
-```
-
-Repite las comprobaciones posteriores.
-
-## Rollback
-
-Si la actualización falla, utiliza el backup realizado previamente.
-
-Detén el stack:
-
-```bash
-podman compose down
-```
-
-Recupera el commit anterior:
-
-```bash
-PREVIOUS_COMMIT="$(cat "${BACKUP_DIR}/git_commit.txt")"
-git checkout --detach "${PREVIOUS_COMMIT}"
-```
-
-Restaura `.env`:
-
-```bash
-cp "${BACKUP_DIR}/env" .env
-chmod 0600 .env
-```
-
-Si es necesario restaurar también los datos persistentes:
-
-```bash
-set -a
-source .env
-set +a
-
-rm -rf "${BIND_ROOT:?}/"*
-tar -C "${BIND_ROOT}" \
-  -xpf "${BACKUP_DIR}/beacon_bind_data.tar"
-```
-
-Si MongoDB está en un `MONGO_BIND_ROOT` distinto:
-
-```bash
-rm -rf "${MONGO_BIND_ROOT:?}/runtime/mongo"
-tar -C "${MONGO_BIND_ROOT}" \
-  -xpf "${BACKUP_DIR}/beacon_mongo_data.tar"
-```
-
-Repara permisos:
-
-```bash
-./deploy/fix_permissions.sh
-```
-
-Reconstruye y arranca:
-
-```bash
-podman compose build
-podman compose up -d
-```
-
-Comprueba contenedores y endpoints.
-
-Mantén la instalación en este commit mientras se investiga el problema. Una vez resuelta la causa del fallo y cuando quieras volver a la versión actual:
-
-```bash
-git checkout main
-git pull --ff-only
 ```
 
 ## Reparar permisos
